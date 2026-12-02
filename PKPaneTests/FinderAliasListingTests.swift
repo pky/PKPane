@@ -97,6 +97,84 @@ struct FinderAliasListingTests {
     #expect(alias.isAliasFile)
   }
 
+  @Test("属性取得エラーがあるフォルダへのシンボリックリンクを識別する")
+  func identifiesFolderSymlinkWithAttributeError() throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    let name = try fixture.createFolderSymlink()
+
+    let item = try fixture.parseEntryWithoutFinderInfo(
+      named: name, objectType: 1, hasAttributeError: true)
+
+    #expect(item.isSymbolicLink)
+    #expect(!item.isAliasFile)
+  }
+
+  @Test("項目種別が不明なフォルダへのシンボリックリンクを識別する")
+  func identifiesFolderSymlinkWithUnknownObjectType() throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    let name = try fixture.createFolderSymlink()
+
+    let item = try fixture.parseEntryWithoutFinderInfo(
+      named: name, objectType: 0, hasAttributeError: false)
+
+    #expect(item.isSymbolicLink)
+    #expect(!item.isAliasFile)
+  }
+
+  @Test("FinderInfoが返らない通常ファイルの属性からフォルダエイリアスを識別する")
+  func identifiesFolderAliasWithoutFinderInfo() throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    _ = try fixture.createFolderAlias()
+
+    let item = try fixture.parseEntryWithoutFinderInfo(
+      named: Fixture.folderAliasName, objectType: 1, hasAttributeError: false)
+
+    #expect(item.isAliasFile)
+    #expect(!item.isDirectory)
+  }
+
+  @Test("属性取得エラーがあるフォルダエイリアスを識別する")
+  func identifiesFolderAliasWithAttributeError() throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    _ = try fixture.createFolderAlias()
+
+    let item = try fixture.parseEntryWithoutFinderInfo(
+      named: Fixture.folderAliasName, objectType: 1, hasAttributeError: true)
+
+    #expect(item.isAliasFile)
+    #expect(!item.isSymbolicLink)
+  }
+
+  @Test("先頭カラムのフォルダエイリアスを開くと参照先に移動する")
+  func opensFolderAliasFromColumnListing() async throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    let targetURL = try fixture.createFolderAlias()
+    let session = fixture.makeSession()
+    defer { session.invalidate() }
+
+    session.beginColumnBrowsing()
+    session.load()
+    let loaded = await waitUntil("先頭カラムの一覧が読み込まれませんでした") {
+      guard !session.isLoading, !session.isRefreshing,
+        let column = session.columnState.columns.first, !column.isLoading
+      else { return false }
+      return column.items.contains { $0.name == Fixture.folderAliasName }
+    }
+    try #require(loaded)
+    let alias = try #require(
+      session.columnState.columns.first?.items.first { $0.name == Fixture.folderAliasName })
+
+    session.open(alias)
+    #expect(
+      session.currentLocation.localURL?.resolvingSymlinksInPath().path
+        == targetURL.resolvingSymlinksInPath().path)
+  }
+
   @MainActor
   private struct Fixture {
     static let folderAliasName = "Folder Alias"
@@ -121,6 +199,58 @@ struct FinderAliasListingTests {
       let aliasData = try targetURL.bookmarkData(
         options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
       try URL.writeBookmarkData(aliasData, to: rootURL.appending(path: name))
+    }
+
+    func createFolderSymlink() throws -> String {
+      let targetURL = rootURL.appending(path: "Folder", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: targetURL, withIntermediateDirectories: false)
+      let name = "Folder Symlink"
+      try FileManager.default.createSymbolicLink(
+        at: rootURL.appending(path: name), withDestinationURL: targetURL)
+      return name
+    }
+
+    func parseEntryWithoutFinderInfo(
+      named name: String, objectType: UInt32, hasAttributeError: Bool
+    ) throws -> FileItem {
+      let attributeSetStart = 4
+      let errorOffset = attributeSetStart + 20
+      let nameReferenceOffset = errorOffset + (hasAttributeError ? 4 : 0)
+      let objectTypeOffset = nameReferenceOffset + 8
+      let nameBytesStart = objectTypeOffset + 4
+      let nameBytes = Array(name.utf8) + [0]
+      let unpaddedLength = nameBytesStart + nameBytes.count
+      let entryLength = (unpaddedLength + 3) & ~3
+
+      // ATTR_CMN_RETURNED_ATTRS、ATTR_CMN_NAME、ATTR_CMN_OBJTYPEを返す。
+      var commonAttr: UInt32 = 0x8000_0000 | 0x0000_0001 | 0x0000_0008
+      if hasAttributeError {
+        commonAttr |= 0x2000_0000  // ATTR_CMN_ERROR
+      }
+
+      var buffer = [UInt8](repeating: 0, count: entryLength)
+      buffer.withUnsafeMutableBytes { raw in
+        raw.storeBytes(of: UInt32(entryLength), toByteOffset: 0, as: UInt32.self)
+        raw.storeBytes(of: commonAttr, toByteOffset: attributeSetStart, as: UInt32.self)
+        if hasAttributeError {
+          raw.storeBytes(of: Int32(1), toByteOffset: errorOffset, as: Int32.self)
+        }
+        raw.storeBytes(
+          of: Int32(nameBytesStart - nameReferenceOffset), toByteOffset: nameReferenceOffset,
+          as: Int32.self)
+        raw.storeBytes(
+          of: UInt32(nameBytes.count), toByteOffset: nameReferenceOffset + 4, as: UInt32.self)
+        raw.storeBytes(of: objectType, toByteOffset: objectTypeOffset, as: UInt32.self)
+        for (index, byte) in nameBytes.enumerated() {
+          raw.storeBytes(of: byte, toByteOffset: nameBytesStart + index, as: UInt8.self)
+        }
+      }
+
+      let items = try buffer.withUnsafeBytes { raw in
+        try LocalFileProvider.parseGetattrlistbulkEntries(
+          raw, entryCount: 1, directoryURL: rootURL, includingHidden: false)
+      }
+      return try #require(items.first { $0.name == name })
     }
 
     func makeSession() -> FileBrowserSession {
