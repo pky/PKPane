@@ -64,6 +64,28 @@ struct SFTPOperationParityTests {
     #expect(try Data(contentsOf: localURL) == edited)
   }
 
+  @Test("SFTPの長い外部編集名では一時名を255バイト以内に収める")
+  func limitsTemporaryNameForLongWorkingCopyName() async throws {
+    let name = "が" + String(repeating: "あ", count: 68) + ".txt"
+    let temporaryName = try await uploadWorkingCopy(named: name)
+    let utf8Bytes = temporaryName.utf8.count
+    let decomposedBytes = temporaryName.decomposedStringWithCanonicalMapping.utf8.count
+    #expect(temporaryName.hasPrefix("."))
+    #expect(temporaryName.contains(".pkpane-edit-"))
+    #expect(
+      max(utf8Bytes, decomposedBytes) <= 255,
+      "一時名の上限は255バイト（UTF-8: \(utf8Bytes)、正準分解後: \(decomposedBytes)）")
+  }
+
+  @Test("SFTPの短い外部編集名では従来の一時名形式を保持する")
+  func preservesTemporaryNameForShortWorkingCopyName() async throws {
+    let temporaryName = try await uploadWorkingCopy(named: "report.txt")
+    let prefix = ".report.txt.pkpane-edit-"
+    try #require(temporaryName.hasPrefix(prefix))
+    let suffix = String(temporaryName.dropFirst(prefix.count))
+    #expect(UUID(uuidString: suffix)?.uuidString == suffix)
+  }
+
   @Test("SFTPのプレビュー・情報・権限・検索・外部編集を共通ブラウザ経路から実行する")
   func browserRoutesRemoteFileOperations() async throws {
     let state = InMemorySFTPParitySession(files: [
@@ -165,6 +187,30 @@ struct SFTPOperationParityTests {
     #expect(await state.data(at: "/right/report.txt") == Data("更新後".utf8))
     #expect(model.syncExecutionSummary?.failureCount == 0)
   }
+
+  private func uploadWorkingCopy(named name: String) async throws -> String {
+    let localRoot = FileManager.default.temporaryDirectory.appending(
+      path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: localRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: localRoot) }
+    let localURL = localRoot.appending(path: name)
+    let edited = Data("編集後".utf8)
+    try edited.write(to: localURL)
+    let remotePath = "/root/\(name)"
+    let state = InMemorySFTPParitySession(files: [
+      remotePath: .init(data: Data("編集前".utf8), modifiedAt: .now, permissions: 0o640)
+    ])
+    let target = try SFTPConnectionTarget(host: "fixture.invalid", port: 22, username: "fixture")
+    let provider = SFTPFileProvider(target: target, directoryListing: state)
+    let destination = FileLocation(remotePath: remotePath, providerID: provider.id)
+
+    try await provider.uploadWorkingCopySafely(from: localURL, to: destination)
+
+    #expect(await state.data(at: remotePath) == edited)
+    #expect(await state.filePaths == [remotePath])
+    let temporaryPath = try #require(await state.writtenPaths.first)
+    return (temporaryPath as NSString).lastPathComponent
+  }
 }
 
 private actor InMemorySFTPParitySession: SFTPClientSession {
@@ -181,6 +227,7 @@ private actor InMemorySFTPParitySession: SFTPClientSession {
   private var suspendsWriting = false
   private var writingContinuation: CheckedContinuation<Void, Never>?
   private(set) var writingDidStart = false
+  private(set) var writtenPaths: [String] = []
   var filePaths: [String] { files.keys.sorted() }
 
   func configureUploadFailure(cancelled: Bool) {
@@ -290,6 +337,7 @@ private actor InMemorySFTPParitySession: SFTPClientSession {
     replacingExisting: Bool,
     progress: @escaping @Sendable (Int64) -> Void
   ) async throws {
+    writtenPaths.append(remotePath)
     let path = Self.normalized(remotePath)
     if files[path] != nil, !replacingExisting {
       throw CocoaError(.fileWriteFileExists)

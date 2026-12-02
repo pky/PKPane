@@ -59,6 +59,28 @@ struct FTPFileProviderTests {
     #expect(try Data(contentsOf: localURL) == edited)
   }
 
+  @Test("FTPの長い外部編集名では一時名を255バイト以内に収める")
+  func limitsTemporaryNameForLongWorkingCopyName() async throws {
+    let name = "が" + String(repeating: "あ", count: 68) + ".txt"
+    let temporaryName = try await uploadWorkingCopy(named: name)
+    let utf8Bytes = temporaryName.utf8.count
+    let decomposedBytes = temporaryName.decomposedStringWithCanonicalMapping.utf8.count
+    #expect(temporaryName.hasPrefix("."))
+    #expect(temporaryName.contains(".pkpane-edit-"))
+    #expect(
+      max(utf8Bytes, decomposedBytes) <= 255,
+      "一時名の上限は255バイト（UTF-8: \(utf8Bytes)、正準分解後: \(decomposedBytes)）")
+  }
+
+  @Test("FTPの短い外部編集名では従来の一時名形式を保持する")
+  func preservesTemporaryNameForShortWorkingCopyName() async throws {
+    let temporaryName = try await uploadWorkingCopy(named: "report.txt")
+    let prefix = ".report.txt.pkpane-edit-"
+    try #require(temporaryName.hasPrefix(prefix))
+    let suffix = String(temporaryName.dropFirst(prefix.count))
+    #expect(UUID(uuidString: suffix)?.uuidString == suffix)
+  }
+
   @Test(
     "FTP上書き転送は自己・祖先・子孫への破壊を削除前に拒否する",
     arguments: [0, 1, 2, 3])
@@ -379,6 +401,27 @@ struct FTPFileProviderTests {
       target: target,
       session: session,
       sessionFactory: { session })
+  }
+
+  private func uploadWorkingCopy(named name: String) async throws -> String {
+    let localRoot = FileManager.default.temporaryDirectory.appending(
+      path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: localRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: localRoot) }
+    let localURL = localRoot.appending(path: name)
+    let edited = Data("編集後".utf8)
+    try edited.write(to: localURL)
+    let remotePath = "/\(name)"
+    let session = FTPProviderSession(
+      directories: ["/": [file(name)]], files: [remotePath: Data("編集前".utf8)])
+    let provider = try makeProvider(session: session)
+    let destination = FileLocation(remotePath: remotePath, providerID: provider.id)
+
+    try await provider.uploadWorkingCopySafely(from: localURL, to: destination)
+
+    #expect(await session.files == [remotePath: edited])
+    let temporaryPath = try #require(await session.writtenPaths.first)
+    return (temporaryPath as NSString).lastPathComponent
   }
 
   private func remoteItem(
