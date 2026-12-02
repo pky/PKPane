@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 
@@ -58,6 +59,35 @@ struct MountedVolumeAppleDoubleTransferTests {
       let cocoaCode = (error as? CocoaError)?.code
       #expect(cocoaCode != .fileNoSuchFile && cocoaCode != .fileReadNoSuchFile)
       #expect((error as? POSIXError)?.code == .ENAMETOOLONG, "実際のエラー: \(error)")
+    }
+  }
+
+  @Test("NASのマウント経由書き込みは書き込み権限の不足をEACCESで報告する")
+  func reportsPermissionDeniedFromMountedWrite() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appending(path: "read-only", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+    defer { #expect(chmod(directory.path, 0o755) == 0) }
+    try #require(chmod(directory.path, 0o555) == 0)
+
+    let target = MountedVolumeProvider(volumeURL: root, sharePathResolver: { _ in nil })
+    let fileURL = directory.appending(path: "report.txt")
+    let destination = FileLocation(localURL: fileURL, providerID: target.id)
+    let chunks = AsyncThrowingStream<Data, Error> { continuation in
+      continuation.yield(Data("書き込む内容".utf8))
+      continuation.finish()
+    }
+
+    do {
+      try await target.writeFileChunks(chunks, to: destination, replacingExisting: false) { _ in }
+      Issue.record("読み取り専用ディレクトリへの書き込みが成功した")
+    } catch {
+      let cocoaCode = (error as? CocoaError)?.code
+      #expect(cocoaCode != .fileNoSuchFile && cocoaCode != .fileReadNoSuchFile)
+      #expect((error as? POSIXError)?.code == .EACCES, "実際のエラー: \(error)")
     }
   }
 
