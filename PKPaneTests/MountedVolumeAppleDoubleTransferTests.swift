@@ -212,7 +212,7 @@ struct MountedVolumeAppleDoubleTransferTests {
   private let copiedFiles: [String: Data] = [
     "movie.mp4": Data("動画".utf8),
     "notes.txt": Data("メモ".utf8),
-    "._orphan.bin": Data("対のない側車".utf8),
+    "._orphan.bin": Data([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00, 0x03]),
     "sub/clip.mov": Data("短い動画".utf8),
   ]
 
