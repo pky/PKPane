@@ -791,6 +791,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
     static let commonName: UInt32 = 0x0000_0001  // ATTR_CMN_NAME
     static let commonObjType: UInt32 = 0x0000_0008  // ATTR_CMN_OBJTYPE
     static let commonModTime: UInt32 = 0x0000_0400  // ATTR_CMN_MODTIME
+    static let commonFinderInfo: UInt32 = 0x0000_4000  // ATTR_CMN_FNDRINFO
     static let commonError: UInt32 = 0x2000_0000  // ATTR_CMN_ERROR
     static let fileDataLength: UInt32 = 0x0000_0200  // ATTR_FILE_DATALENGTH
     static let bitmapCount: UInt16 = 5  // ATTR_BIT_MAP_COUNT
@@ -804,7 +805,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
   }
 
   /// ローカルボリューム向けのgetattrlistbulk(2)ベース列挙。
-  /// 名前・種別・更新日時・サイズを1回の呼び出しでまとめて取得し、readdir+都度stat相当の
+  /// 名前・種別・更新日時・Finder情報・サイズを1回の呼び出しでまとめて取得し、readdir+都度stat相当の
   /// オーバーヘッドを避ける。バッファは64KB、戻り値0(列挙終了)まで反復する。
   private func enumerateWithGetattrlistbulk(
     directoryURL: URL,
@@ -824,6 +825,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
       | GetattrlistbulkAttribute.commonName
       | GetattrlistbulkAttribute.commonObjType
       | GetattrlistbulkAttribute.commonModTime
+      | GetattrlistbulkAttribute.commonFinderInfo
       | GetattrlistbulkAttribute.commonError
     attributeList.fileattr = GetattrlistbulkAttribute.fileDataLength
 
@@ -858,7 +860,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
 
   /// getattrlistbulkが書き込んだバッファを解析してFileItemへ変換する。
   /// 各エントリは [長さ(u32)] [attribute_set_t(返却済み属性,20byte)] に続けて、
-  /// ERROR→NAME→OBJTYPE→MODTIME→[ファイル属性群]DATALENGTHの順で各値が詰められている。
+  /// ERROR→NAME→OBJTYPE→MODTIME→FNDRINFO→[ファイル属性群]DATALENGTHの順で各値が詰められている。
   /// man getattrlistbulk(2)に明記のとおりATTR_CMN_ERRORはATTR_CMN_RETURNED_ATTRS
   /// (attribute_set_t)の直後に位置する。ビット値の昇順(ERROR=0x2000_0000が最後)という
   /// 誤った仮定で他フィールドの後ろに置くと、ERRORが返るエントリだけ以降の全フィールドが
@@ -885,7 +887,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
       fieldCursor += 20  // attribute_set_t (commonattr/volattr/dirattr/fileattr/forkattr各4byte)
 
       // ATTR_CMN_ERRORはattribute_set_tの直後(NAME等の実データより前)に位置する。ここで
-      // 先に読み切っておかないと以降のNAME/OBJTYPE/MODTIME/SIZEの読み取り位置が4byteずれる。
+      // 先に読み切っておかないと以降のフィールドの読み取り位置が4byteずれる。
       let hasAttributeError = returnedCommonAttr & GetattrlistbulkAttribute.commonError != 0
       if hasAttributeError {
         fieldCursor += 4
@@ -926,6 +928,14 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
             + Double(modificationTime.tv_nsec) / 1_000_000_000)
       }
 
+      var finderFlags: UInt16 = 0
+      if returnedCommonAttr & GetattrlistbulkAttribute.commonFinderInfo != 0 {
+        // FinderInfoは32byte。先頭のFileInfo内のオフセット8にfinderFlagsがビッグエンディアンで入る。
+        finderFlags = UInt16(
+          bigEndian: rawBuffer.loadUnaligned(fromByteOffset: fieldCursor + 8, as: UInt16.self))
+        fieldCursor += 32
+      }
+
       var size: Int64?
       if returnedFileAttr & GetattrlistbulkAttribute.fileDataLength != 0 {
         let dataLength = rawBuffer.loadUnaligned(fromByteOffset: fieldCursor, as: UInt64.self)
@@ -945,29 +955,35 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
 
       let isDirectory: Bool
       let isSymbolicLink: Bool
+      let isAliasFile: Bool
       if hasAttributeError {
         // エラーコード非ゼロのエントリはOBJTYPE等の値を信用せず、readdir経路と同様に
         // resourceValuesへ確実にフォールバックする(ビットがたまたま立っていても値は無効の想定)。
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey])
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isAliasFileKey])
         isDirectory = values.isDirectory ?? false
         isSymbolicLink = false
+        isAliasFile = !isDirectory && (values.isAliasFile ?? false)
       } else {
         switch objectType {
         case GetattrlistbulkObjectType.directory:
           isDirectory = true
           isSymbolicLink = false
+          isAliasFile = false
         case GetattrlistbulkObjectType.file:
           isDirectory = false
           isSymbolicLink = false
+          isAliasFile = (finderFlags & 0x8000) != 0  // kIsAlias
         case GetattrlistbulkObjectType.symbolicLink:
           let values = try url.resourceValues(forKeys: [.isDirectoryKey])
           isDirectory = values.isDirectory ?? false
           isSymbolicLink = true
+          isAliasFile = false
         default:
           // OBJTYPE不明(exFAT等)はreaddir経路と同様にresourceValuesへフォールバックする。
-          let values = try url.resourceValues(forKeys: [.isDirectoryKey])
+          let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isAliasFileKey])
           isDirectory = values.isDirectory ?? false
           isSymbolicLink = false
+          isAliasFile = !isDirectory && (values.isAliasFile ?? false)
         }
       }
 
@@ -977,6 +993,7 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
           name: name,
           isDirectory: isDirectory,
           isSymbolicLink: isSymbolicLink,
+          isAliasFile: isAliasFile,
           size: size,
           modifiedAt: modifiedAt))
     }

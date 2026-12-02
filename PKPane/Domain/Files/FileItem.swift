@@ -86,6 +86,7 @@ struct FileItem: Equatable, Identifiable, Sendable {
     providerID: FileProviderID = .local,
     isDirectory: Bool,
     isSymbolicLink: Bool = false,
+    isAliasFile: Bool = false,
     size: Int64? = nil,
     modifiedAt: Date? = nil
   ) {
@@ -94,7 +95,7 @@ struct FileItem: Equatable, Identifiable, Sendable {
     self.name = name
     self.isDirectory = isDirectory
     self.isSymbolicLink = isSymbolicLink
-    isAliasFile = false
+    self.isAliasFile = isAliasFile
     self.size = size
     createdAt = nil
     self.modifiedAt = modifiedAt
