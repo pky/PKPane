@@ -80,6 +80,7 @@ final class PaneClickActivationMonitorView: NSView {
       [weak self] event in
       self?.processMouseDown(
         at: event.locationInWindow, eventWindow: event.window,
+        isRightClick: event.type == .rightMouseDown,
         isMenuTracking: RunLoop.current.currentMode == .eventTracking)
       return event
     }
@@ -92,7 +93,9 @@ final class PaneClickActivationMonitorView: NSView {
     }
   }
 
-  func processMouseDown(at location: NSPoint, eventWindow: NSWindow?, isMenuTracking: Bool) {
+  func processMouseDown(
+    at location: NSPoint, eventWindow: NSWindow?, isRightClick: Bool, isMenuTracking: Bool
+  ) {
     guard let window,
       WindowEventRouting.belongsToWindow(eventWindow, owner: window),
       !isHiddenOrHasHiddenAncestor,
@@ -105,12 +108,16 @@ final class PaneClickActivationMonitorView: NSView {
       let contentView = window.contentView
     else { return }
 
-    // 一覧はクリック直前のペイン状態を使ってインラインリネームを判定する。
-    let hitPoint = contentView.superview?.convert(location, from: nil) ?? location
-    var hitView = contentView.hitTest(hitPoint)
-    while let view = hitView {
-      if view is ActivatingTableView { return }
-      hitView = view.superview
+    if !isRightClick {
+      // 一覧の通常の左クリックは、切替前のペイン状態でインラインリネームを判定する。
+      let hitPoint = contentView.superview?.convert(location, from: nil) ?? location
+      var hitView = contentView.hitTest(hitPoint)
+      while let view = hitView {
+        // 開閉ボタンなどは自分で左クリックを処理するため、先にペインを切り替える。
+        if view is NSButton { break }
+        if view is ActivatingTableView { return }
+        hitView = view.superview
+      }
     }
 
     // モデルの操作対象だけを変えると、矢印キーは旧ペインのNSTableViewへ届く。

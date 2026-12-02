@@ -675,7 +675,7 @@ final class FileWorkspaceModel {
       activeTabID = tab.id
       onStateChange?()
     }
-    // ホバーは操作対象だけを変え、復元先への接続はクリック等の明示操作まで待つ。
+    // 復元時に保留したリモート接続は、クリックなどの明示操作で開始する。
     if connectingRestoredRemote {
       activateRestoredRemoteTabIfNeeded()
     }
