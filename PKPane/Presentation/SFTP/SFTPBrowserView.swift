@@ -1042,13 +1042,13 @@ struct ProviderBrowserView: View {
         }
     }
     .background {
-      PaneHoverActivationMonitor(
+      PaneClickActivationMonitor(
         usesNativeList: effectiveMode != .icon,
         isEnabled: {
-          workspace.showsSecondaryPane && workspace.activePane != pane && !isSearchFocused
+          workspace.showsSecondaryPane && workspace.activePane != pane
         },
         activate: {
-          activate(pane, browser: browser, connectingRestoredRemote: false)
+          activate(pane, browser: browser)
         }
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)

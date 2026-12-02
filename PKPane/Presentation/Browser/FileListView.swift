@@ -805,7 +805,7 @@ final class ActivatingTableView: NSTableView {
     // 冒頭でそれぞれキャンセルされる。doubleClickInterval後もキャンセルされていなければ
     // シングルクリックのみで確定したとみなし編集を開始する(標準的な遅延編集パターン)。
     let workItem = DispatchWorkItem { [weak self] in
-      // 待機中にホバーで別ペインへ移った場合は旧ペインの編集を始めない。
+      // 待機中にキーボード操作などで別ペインへ移った場合は旧ペインの編集を始めない。
       guard let self, self.isPaneActiveBeforeClick() else { return }
       self.onRequestInlineRename(clickedRow)
     }
