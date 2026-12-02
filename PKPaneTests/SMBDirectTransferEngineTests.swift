@@ -170,6 +170,39 @@ struct SMBDirectTransferEngineTests {
     #expect(await storage.fileData(at: backupPath) == nil)
   }
 
+  @Test("直接SMBで長い名前のファイルを置換するときは同じディレクトリに短い名前で退避する")
+  func backsUpLongDestinationNameWithinSMBComponentLimit() async throws {
+    let directory = "Documents/Reports/"
+    let destinationPath = directory + String(repeating: "a", count: 240)
+    let temporaryPath = directory + ".upload.pkpane-transfer"
+    let newContent = Data("new".utf8)
+    let storage = FakeSMBTransferStorage(
+      source: Data(),
+      initialFiles: [
+        temporaryPath: newContent,
+        destinationPath: Data("old".utf8),
+      ])
+    let engine = SMBDirectTransferEngine(factory: FakeSMBTransferClientFactory(storage: storage))
+
+    try await engine.commitFile(
+      temporaryPath: temporaryPath, destinationPath: destinationPath, replacingExisting: true)
+
+    let operations = await storage.metadataOperations
+    try #require(operations.count == 4)
+    guard case .rename(from: let originalPath, to: let backupPath) = operations[1] else {
+      Issue.record("既存ファイルが退避されていません")
+      return
+    }
+    #expect(originalPath == destinationPath)
+    let separator = try #require(backupPath.lastIndex(of: "/"))
+    #expect(backupPath[...separator] == directory)
+    let backupName = backupPath[backupPath.index(after: separator)...]
+    #expect(backupName.utf8.count <= 255)
+    #expect(backupName.contains(".pkpane-replaced-"))
+    #expect(await storage.fileData(at: destinationPath) == newContent)
+    #expect(await storage.fileData(at: backupPath) == nil)
+  }
+
   @Test("直接SMB確定のrename失敗時は退避した既存ファイルを復元する")
   func restoresExistingFileAfterDirectCommitFailure() async throws {
     let storage = FakeSMBTransferStorage(

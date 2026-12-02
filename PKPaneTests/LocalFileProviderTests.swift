@@ -213,6 +213,65 @@ struct LocalFileProviderTests {
     #expect(FileManager.default.fileExists(atPath: moved.appending(path: "source.txt").path))
   }
 
+  @Test("長い日本語名のファイルを一時ファイルを残さずコピーする")
+  func copiesFileWithLongNameWithoutLeavingTemporaryFile() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let name = String(repeating: "あ", count: 80)
+    let source = root.appending(path: name)
+    let content = Data("コピーする内容".utf8)
+    try content.write(to: source)
+    let recordedName = Mutex<String?>(nil)
+    let provider = LocalFileProvider(
+      cancellableCopy: { sourceURL, temporaryURL, isCancelled, progress in
+        recordedName.withLock { $0 = temporaryURL.lastPathComponent }
+        try CancellableFileCopier.copy(
+          from: sourceURL, to: temporaryURL, isCancelled: isCancelled, progress: progress)
+      })
+
+    let copied = try provider.copy(source, to: destination)
+
+    let temporaryName = try #require(recordedName.withLock { $0 })
+    #expect(temporaryName.utf8.count <= 255)
+    #expect(temporaryName.contains(".pkpane-copy-"))
+    #expect(copied.lastPathComponent == name)
+    #expect(try Data(contentsOf: destination.appending(path: name)) == content)
+    let remainingNames = try FileManager.default.contentsOfDirectory(atPath: destination.path)
+    #expect(!remainingNames.contains { $0.contains(".pkpane-copy-") })
+  }
+
+  @Test("長い日本語名のファイルを別ボリューム用の経路で移動する")
+  func movesFileWithLongNameThroughCrossVolumePath() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let destination = root.appending(path: "destination", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let name = String(repeating: "あ", count: 80)
+    let source = root.appending(path: name)
+    let content = Data("移動する内容".utf8)
+    try content.write(to: source)
+    let recordedName = Mutex<String?>(nil)
+    let provider = LocalFileProvider(
+      isOnSameVolumeOverride: { _, _ in false },
+      crossVolumeMoveCopy: { sourceURL, temporaryURL, isCancelled in
+        recordedName.withLock { $0 = temporaryURL.lastPathComponent }
+        try CancellableFileCopier.copy(
+          from: sourceURL, to: temporaryURL, isCancelled: isCancelled)
+      })
+
+    try provider.move(source, to: destination)
+
+    let temporaryName = try #require(recordedName.withLock { $0 })
+    #expect(temporaryName.utf8.count <= 255)
+    #expect(temporaryName.contains(".pkpane-move-"))
+    #expect(try Data(contentsOf: destination.appending(path: name)) == content)
+    #expect(!FileManager.default.fileExists(atPath: source.path))
+    let remainingNames = try FileManager.default.contentsOfDirectory(atPath: destination.path)
+    #expect(!remainingNames.contains { $0.contains(".pkpane-move-") })
+  }
+
   @Test("異ボリューム移動でコピーが破損した場合は元を消さず検証失敗にする")
   func failsRetryablyAndKeepsSourceWhenCrossVolumeMoveCopyIsTruncated() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

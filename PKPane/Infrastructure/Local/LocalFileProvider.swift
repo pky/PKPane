@@ -202,7 +202,9 @@ struct LocalFileProvider {
     }
     try validateDestination(destinationURL, replacingExisting: replacingExisting)
     let temporaryURL = directoryURL.appending(
-      path: ".\(destinationURL.lastPathComponent).pkpane-copy-\(UUID().uuidString)")
+      path: TemporaryItemName.make(
+        prefix: ".", originalName: destinationURL.lastPathComponent,
+        suffix: ".pkpane-copy-" + UUID().uuidString))
     do {
       try cancellableCopy(url, temporaryURL, isCancelled, progress)
       try commitItem(
@@ -238,7 +240,9 @@ struct LocalFileProvider {
       // copy()と同じ一時名ステージングを使い、中断・クラッシュ時に可視名(destinationURL)
       // の部分ファイルが残らないようにする。
       let temporaryURL = directoryURL.appending(
-        path: ".\(destinationURL.lastPathComponent).pkpane-move-\(UUID().uuidString)")
+        path: TemporaryItemName.make(
+          prefix: ".", originalName: destinationURL.lastPathComponent,
+          suffix: ".pkpane-move-" + UUID().uuidString))
       do {
         try crossVolumeMoveCopy(url, temporaryURL, isCancelled)
         // データを複製してから元を消す経路のため、元の削除前に複製結果を検証する。
