@@ -165,7 +165,7 @@ struct ProviderFileTransferService {
     }
     try await targetOperations.createDirectory(named: item.name, in: destinationDirectory)
     let children = try await completeContents(of: item.location, using: source)
-    for child in children {
+    for child in childrenForTransfer(children, to: target) {
       try Task.checkCancellation()
       try await copyTree(
         item: child,
@@ -244,7 +244,7 @@ struct ProviderFileTransferService {
       existingChildren.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
     let children = try await completeContents(of: item.location, using: source)
     var completedBytes: Int64 = 0
-    for child in children {
+    for child in childrenForTransfer(children, to: target) {
       try Task.checkCancellation()
       let childBaseline = completedBytes
       let childBytes = try await copyTreeMergingExistingDirectory(
@@ -264,6 +264,19 @@ struct ProviderFileTransferService {
       completedBytes += childBytes
     }
     return completedBytes
+  }
+
+  private func childrenForTransfer(
+    _ children: [FileItem], to target: any FileBrowserProvider
+  ) -> [FileItem] {
+    guard target is MountedVolumeProvider else { return children }
+
+    let names = Set(children.map(\.name))
+    return children.filter { child in
+      guard !child.isDirectory, child.name.hasPrefix("._") else { return true }
+      let siblingName = child.name.dropFirst(2)
+      return siblingName.isEmpty || !names.contains(String(siblingName))
+    }
   }
 
   /// 転送では非表示項目も含める。Foundationが._側車を省く実ファイルシステムProviderは
