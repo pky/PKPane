@@ -103,11 +103,10 @@ struct PaneClickActivationTests {
     target.selectRowIndexes(selection, byExtendingSelection: false)
     let location: NSPoint
     if hitsDescendant {
-      let button = NSButton(frame: NSRect(x: 20, y: 90, width: 80, height: 24))
-      target.addSubview(button)
-      location = button.convert(NSPoint(x: 40, y: 12), to: nil)
-      let hit = try #require(fixture.hitView(at: location))
-      try #require(hit !== target && hit.isDescendant(of: target))
+      let cellBackground = NSView(frame: NSRect(x: 20, y: 90, width: 80, height: 24))
+      target.addSubview(cellBackground)
+      location = cellBackground.convert(NSPoint(x: 40, y: 12), to: nil)
+      try #require(fixture.hitView(at: location) === cellBackground)
     } else {
       location = target.convert(NSPoint(x: 50, y: 100), to: nil)
       try #require(fixture.hitView(at: location) === target)
@@ -117,6 +116,44 @@ struct PaneClickActivationTests {
 
     fixture.expectUnchanged()
     #expect(target.selectedRowIndexes == selection)
+  }
+
+  @Test("一覧内の開閉ボタンを左クリックすると一覧にフォーカスしてペインを切り替える")
+  func leftClickOnTableButtonActivatesAndFocusesTable() throws {
+    let target = ActivatingTableView(frame: Fixture.targetTableFrame)
+    let fixture = Fixture(target: target)
+    let button = NSButton(frame: NSRect(x: 20, y: 90, width: 80, height: 24))
+    target.addSubview(button)
+    let location = button.convert(NSPoint(x: 40, y: 12), to: nil)
+    try #require(fixture.hitView(at: location) === button)
+
+    fixture.click(at: location)
+
+    #expect(fixture.activations == 1)
+    #expect(fixture.window.firstResponder === target)
+  }
+
+  @Test(
+    "一覧本体や子ビューを右クリックすると一覧にフォーカスしてペインを切り替える",
+    arguments: [false, true])
+  func rightClickOnActivatingTableActivatesAndFocusesTable(hitsDescendant: Bool) throws {
+    let target = ActivatingTableView(frame: Fixture.targetTableFrame)
+    let fixture = Fixture(target: target)
+    let location = target.convert(NSPoint(x: 50, y: 100), to: nil)
+    let expectedHit: NSView
+    if hitsDescendant {
+      let cellBackground = NSView(frame: NSRect(x: 20, y: 90, width: 80, height: 24))
+      target.addSubview(cellBackground)
+      expectedHit = cellBackground
+    } else {
+      expectedHit = target
+    }
+    try #require(fixture.hitView(at: location) === expectedHit)
+
+    fixture.click(at: location, isRightClick: true)
+
+    #expect(fixture.activations == 1)
+    #expect(fixture.window.firstResponder === target)
   }
 
   @Test("通常の一覧では選択を変えず、クリック位置のテーブルに先にフォーカスする")
@@ -245,10 +282,10 @@ struct PaneClickActivationTests {
     let other = ClickTestWindow()
 
     fixture.monitor.processMouseDown(
-      at: fixture.breadcrumbPoint, eventWindow: other, isMenuTracking: false)
+      at: fixture.breadcrumbPoint, eventWindow: other, isRightClick: false, isMenuTracking: false)
     fixture.expectUnchanged()
     fixture.monitor.processMouseDown(
-      at: fixture.breadcrumbPoint, eventWindow: nil, isMenuTracking: false)
+      at: fixture.breadcrumbPoint, eventWindow: nil, isRightClick: false, isMenuTracking: false)
     fixture.expectUnchanged()
   }
 
@@ -468,8 +505,9 @@ private final class Fixture {
     return content.hitTest(point)
   }
 
-  func click(at location: NSPoint, isMenuTracking: Bool = false) {
-    monitor.processMouseDown(at: location, eventWindow: window, isMenuTracking: isMenuTracking)
+  func click(at location: NSPoint, isRightClick: Bool = false, isMenuTracking: Bool = false) {
+    monitor.processMouseDown(
+      at: location, eventWindow: window, isRightClick: isRightClick, isMenuTracking: isMenuTracking)
   }
 
   func expectUnchanged() {
