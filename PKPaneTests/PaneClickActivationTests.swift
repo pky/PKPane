@@ -232,6 +232,35 @@ struct PaneClickActivationTests {
     }
   }
 
+  @Test(
+    "パンくずをクリックすると未選択の右端カラムを飛ばして選択済みの中央にフォーカスする",
+    arguments: [false, true])
+  func breadcrumbFocusSkipsUnselectedRightmostColumn(addRightmostFirst: Bool) throws {
+    let fixture = Fixture()
+    let columns = fixture.addThreeColumns(addRightmostFirst: addRightmostFirst)
+    let left = columns[0]
+    let middle = columns[1]
+    let right = columns[2]
+    let selection = IndexSet(integer: 1)
+    for column in columns {
+      try #require(!column.visibleRect.isEmpty)
+    }
+    for column in [left, middle] {
+      column.selectRowIndexes(selection, byExtendingSelection: false)
+      try #require(column.selectedRowIndexes == selection)
+    }
+    try #require(right.selectedRowIndexes.isEmpty)
+    try #require(fixture.hitView(at: fixture.breadcrumbPoint) === fixture.breadcrumb)
+
+    fixture.click(at: fixture.breadcrumbPoint)
+
+    #expect(fixture.activations == 1)
+    #expect(fixture.window.firstResponder === middle)
+    #expect(left.selectedRowIndexes == selection)
+    #expect(middle.selectedRowIndexes == selection)
+    #expect(right.selectedRowIndexes.isEmpty)
+  }
+
   @Test("パンくずでは選択のある可視カラムがなければ最初の可視カラムにフォーカスする")
   func breadcrumbFocusFallsBackToFirstVisibleColumn() {
     let fixture = Fixture()
