@@ -1,5 +1,4 @@
 import Foundation
-
 @preconcurrency import SMBClient
 
 /// 直接SMB転送で接続する共有と資格情報です。
@@ -279,7 +278,14 @@ actor SMBDirectTransferEngine {
 
       let backupPath: String?
       if destinationExists {
-        let path = destinationPath + ".pkpane-replaced-" + UUID().uuidString
+        let pathScalars = destinationPath.unicodeScalars
+        let nameStart =
+          pathScalars.lastIndex { $0 == "/" || $0 == "\\" }
+          .map { pathScalars.index(after: $0) } ?? pathScalars.startIndex
+        let backupName = TemporaryItemName.make(
+          prefix: "", originalName: String(pathScalars[nameStart...]),
+          suffix: ".pkpane-replaced-" + UUID().uuidString)
+        let path = String(pathScalars[..<nameStart]) + backupName
         try await connection.renameFile(from: destinationPath, to: path)
         backupPath = path
       } else {

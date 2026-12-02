@@ -350,6 +350,7 @@ struct ProviderFileTransferService {
     case .local(let url): name = url.lastPathComponent
     case .remote(let path): name = path.split(separator: "/").last.map(String.init) ?? "transfer"
     }
-    return ".\(name).pkpane-transfer-\(UUID().uuidString)"
+    return TemporaryItemName.make(
+      prefix: ".", originalName: name, suffix: ".pkpane-transfer-" + UUID().uuidString)
   }
 }
