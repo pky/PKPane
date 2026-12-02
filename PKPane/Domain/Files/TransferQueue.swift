@@ -319,6 +319,7 @@ actor TransferQueue {
   /// 高頻度の小ファイル転送でも、この間隔ごとには必ず実際にディスクへ書き込む上限。
   /// 無いとpersistが永久に先送りされ、クラッシュ時にcompletedItemsを全損しうる。
   private let maximumPersistDelay: Duration
+  private let sleepPreventer: any TransferSleepPreventing
   private var jobs: [TransferJob]
   private var executions: [UUID: Execution] = [:]
   private var autoRetryPlanners: [UUID: AutoRetryPlanner] = [:]
@@ -326,7 +327,12 @@ actor TransferQueue {
   /// O(1)化する。フォルダ転送のリーフ完了記録では件数がファイル数まで増えるため、
   /// Array.containsによるO(N²)化を避ける。
   private var completedItemSets: [UUID: Set<TransferJob.Item>] = [:]
-  private var runningTasks: [UUID: Task<Void, Never>] = [:]
+  private var runningTasks: [UUID: Task<Void, Never>] = [:] {
+    didSet {
+      guard oldValue.isEmpty != runningTasks.isEmpty else { return }
+      sleepPreventer.setActive(!runningTasks.isEmpty)
+    }
+  }
   /// 自動再接続(P1-3) Fix C: cancel()が呼ばれた意図を型判定に頼らず構造的に記録する。
   /// Providerのcopy()実装がキャンセルを正しくCancellationErrorへ写し損ねても、
   /// ここに記録があればfinish時に必ず.cancelledへ確定させ、誤って自動リトライしない。
@@ -343,13 +349,15 @@ actor TransferQueue {
     store: any TransferJobStore = JSONTransferJobStore(),
     maximumConcurrentTransfers: Int = 2,
     itemCompletionPersistDebounce: Duration = .milliseconds(300),
-    maximumPersistDelay: Duration = .seconds(2)
+    maximumPersistDelay: Duration = .seconds(2),
+    sleepPreventer: any TransferSleepPreventing = ProcessInfoTransferSleepPreventer()
   ) {
     precondition(maximumConcurrentTransfers > 0)
     self.store = store
     self.maximumConcurrentTransfers = maximumConcurrentTransfers
     self.itemCompletionPersistDebounce = itemCompletionPersistDebounce
     self.maximumPersistDelay = maximumPersistDelay
+    self.sleepPreventer = sleepPreventer
     let loadedJobs = (try? store.load()) ?? []
     let restoredJobs = loadedJobs.map { job in
       var job = job
