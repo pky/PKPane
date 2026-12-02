@@ -928,8 +928,9 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
             + Double(modificationTime.tv_nsec) / 1_000_000_000)
       }
 
+      let hasFinderInfo = returnedCommonAttr & GetattrlistbulkAttribute.commonFinderInfo != 0
       var finderFlags: UInt16 = 0
-      if returnedCommonAttr & GetattrlistbulkAttribute.commonFinderInfo != 0 {
+      if hasFinderInfo {
         // FinderInfoは32byte。先頭のFileInfo内のオフセット8にfinderFlagsがビッグエンディアンで入る。
         finderFlags = UInt16(
           bigEndian: rawBuffer.loadUnaligned(fromByteOffset: fieldCursor + 8, as: UInt16.self))
@@ -957,12 +958,13 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
       let isSymbolicLink: Bool
       let isAliasFile: Bool
       if hasAttributeError {
-        // エラーコード非ゼロのエントリはOBJTYPE等の値を信用せず、readdir経路と同様に
-        // resourceValuesへ確実にフォールバックする(ビットがたまたま立っていても値は無効の想定)。
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isAliasFileKey])
+        // ATTR_CMN_ERRORが返ったエントリはOBJTYPE等の値を信用せず、resourceValuesを使う。
+        // isAliasFileKeyはシンボリックリンクにもtrueを返すため、先にリンクを識別する。
+        let values = try url.resourceValues(
+          forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey])
         isDirectory = values.isDirectory ?? false
-        isSymbolicLink = false
-        isAliasFile = !isDirectory && (values.isAliasFile ?? false)
+        isSymbolicLink = values.isSymbolicLink ?? false
+        isAliasFile = !isSymbolicLink && !isDirectory && (values.isAliasFile ?? false)
       } else {
         switch objectType {
         case GetattrlistbulkObjectType.directory:
@@ -972,7 +974,13 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
         case GetattrlistbulkObjectType.file:
           isDirectory = false
           isSymbolicLink = false
-          isAliasFile = (finderFlags & 0x8000) != 0  // kIsAlias
+          if hasFinderInfo {
+            isAliasFile = (finderFlags & 0x8000) != 0  // kIsAlias
+          } else {
+            // FinderInfoを返さないファイルシステムでは、URLの属性でエイリアスを判定する。
+            let values = try url.resourceValues(forKeys: [.isAliasFileKey])
+            isAliasFile = values.isAliasFile ?? false
+          }
         case GetattrlistbulkObjectType.symbolicLink:
           let values = try url.resourceValues(forKeys: [.isDirectoryKey])
           isDirectory = values.isDirectory ?? false
@@ -980,10 +988,11 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
           isAliasFile = false
         default:
           // OBJTYPE不明(exFAT等)はreaddir経路と同様にresourceValuesへフォールバックする。
-          let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isAliasFileKey])
+          let values = try url.resourceValues(
+            forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey])
           isDirectory = values.isDirectory ?? false
-          isSymbolicLink = false
-          isAliasFile = !isDirectory && (values.isAliasFile ?? false)
+          isSymbolicLink = values.isSymbolicLink ?? false
+          isAliasFile = !isSymbolicLink && !isDirectory && (values.isAliasFile ?? false)
         }
       }
 
