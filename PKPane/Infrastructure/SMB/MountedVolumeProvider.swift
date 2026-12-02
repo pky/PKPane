@@ -557,7 +557,11 @@ extension MountedVolumeProvider: FileStreamTransferProvider {
     }
     let descriptor = open(destinationURL.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
     guard descriptor >= 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+      if code == .ENOENT {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      throw POSIXError(code)
     }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     defer { try? handle.close() }

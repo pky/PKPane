@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct FileTransferProgress: Equatable, Sendable {
@@ -117,6 +118,7 @@ struct ProviderFileTransferService {
     using target: any FileBrowserProvider,
     replacingExisting: Bool = false,
     mergingExistingDirectory: Bool = false,
+    preservingAppleDoubleSidecars: Bool = false,
     progress: @escaping @Sendable (FileTransferProgress) -> Void = { _ in },
     itemCompleted: TransferQueue.ItemCompletionReporter? = nil,
     reportRootItemCompletion: Bool = true
@@ -133,6 +135,7 @@ struct ProviderFileTransferService {
         from: source,
         toDirectory: destinationDirectory,
         using: target,
+        preservingAppleDoubleSidecars: preservingAppleDoubleSidecars,
         progress: progress,
         itemCompleted: itemCompleted,
         reportsCurrentItemCompletion: reportRootItemCompletion)
@@ -165,7 +168,9 @@ struct ProviderFileTransferService {
     }
     try await targetOperations.createDirectory(named: item.name, in: destinationDirectory)
     let children = try await completeContents(of: item.location, using: source)
-    for child in childrenForTransfer(children, to: target) {
+    let transferableChildren = try await childrenForTransfer(
+      children, to: target, preservingAppleDoubleSidecars: preservingAppleDoubleSidecars)
+    for child in transferableChildren {
       try Task.checkCancellation()
       try await copyTree(
         item: child,
@@ -174,6 +179,7 @@ struct ProviderFileTransferService {
         using: target,
         replacingExisting: replacingExisting,
         mergingExistingDirectory: false,
+        preservingAppleDoubleSidecars: preservingAppleDoubleSidecars,
         progress: progress,
         itemCompleted: itemCompleted,
         reportRootItemCompletion: true)
@@ -189,6 +195,7 @@ struct ProviderFileTransferService {
     from source: any FileBrowserProvider,
     toDirectory destinationDirectory: FileLocation,
     using target: any FileBrowserProvider,
+    preservingAppleDoubleSidecars: Bool,
     progress: @escaping @Sendable (FileTransferProgress) -> Void,
     itemCompleted: TransferQueue.ItemCompletionReporter?,
     reportsCurrentItemCompletion: Bool
@@ -243,8 +250,10 @@ struct ProviderFileTransferService {
     let existingChildrenByName = Dictionary(
       existingChildren.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
     let children = try await completeContents(of: item.location, using: source)
+    let transferableChildren = try await childrenForTransfer(
+      children, to: target, preservingAppleDoubleSidecars: preservingAppleDoubleSidecars)
     var completedBytes: Int64 = 0
-    for child in childrenForTransfer(children, to: target) {
+    for child in transferableChildren {
       try Task.checkCancellation()
       let childBaseline = completedBytes
       let childBytes = try await copyTreeMergingExistingDirectory(
@@ -253,6 +262,7 @@ struct ProviderFileTransferService {
         from: source,
         toDirectory: destination,
         using: target,
+        preservingAppleDoubleSidecars: preservingAppleDoubleSidecars,
         progress: { childProgress in
           progress(
             FileTransferProgress(
@@ -267,15 +277,34 @@ struct ProviderFileTransferService {
   }
 
   private func childrenForTransfer(
-    _ children: [FileItem], to target: any FileBrowserProvider
-  ) -> [FileItem] {
-    guard target is MountedVolumeProvider else { return children }
+    _ children: [FileItem], to target: any FileBrowserProvider,
+    preservingAppleDoubleSidecars: Bool
+  ) async throws -> [FileItem] {
+    guard target is MountedVolumeProvider, !preservingAppleDoubleSidecars else { return children }
 
-    let names = Set(children.map(\.name))
-    return children.filter { child in
-      guard !child.isDirectory, child.name.hasPrefix("._") else { return true }
-      let siblingName = child.name.dropFirst(2)
-      return siblingName.isEmpty || !names.contains(String(siblingName))
+    let worker = Task.detached(priority: .userInitiated) { () throws -> [FileItem] in
+      let names = Set(children.map(\.name))
+      let appleDoubleMagic: [UInt8] = [0x00, 0x05, 0x16, 0x07]
+      return try children.filter { child in
+        try Task.checkCancellation()
+        guard !child.isDirectory, child.name.hasPrefix("._"),
+          let url = child.location.localURL
+        else { return true }
+        let siblingName = child.name.dropFirst(2)
+        guard !siblingName.isEmpty, names.contains(String(siblingName)) else { return true }
+
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK)
+        guard descriptor >= 0 else { return true }
+        defer { close(descriptor) }
+        var header = [UInt8](repeating: 0, count: appleDoubleMagic.count)
+        return read(descriptor, &header, appleDoubleMagic.count) != appleDoubleMagic.count
+          || header != appleDoubleMagic
+      }
+    }
+    return try await withTaskCancellationHandler {
+      try await worker.value
+    } onCancel: {
+      worker.cancel()
     }
   }
 

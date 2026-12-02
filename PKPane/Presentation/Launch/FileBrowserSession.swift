@@ -5500,6 +5500,7 @@ final class FileBrowserSession {
     to directory: FileLocation,
     using target: any FileBrowserProvider,
     replacingExisting: Bool,
+    preservingAppleDoubleSidecars: Bool,
     destinationNameWasReserved: Bool,
     requiredDestinationName: String?,
     destinationReserved: @escaping @Sendable (String) async throws -> Void,
@@ -5552,6 +5553,7 @@ final class FileBrowserSession {
       } else {
         try await ProviderFileTransferService().copyTree(
           item: item, from: source, toDirectory: temporaryDirectory, using: target,
+          preservingAppleDoubleSidecars: preservingAppleDoubleSidecars,
           progress: progress)
       }
       try Task.checkCancellation()
@@ -5690,6 +5692,7 @@ final class FileBrowserSession {
               item: item, destinationName: destinationName,
               from: sourceProvider, to: destinationLocation, using: destinationProvider,
               replacingExisting: replacesItem,
+              preservingAppleDoubleSidecars: removesSourceAfterCopy,
               destinationNameWasReserved: options?.destinationNameWasReserved ?? false,
               requiredDestinationName: options?.requiredDestinationName,
               destinationReserved: { name in
@@ -5785,6 +5788,7 @@ final class FileBrowserSession {
               using: destinationProvider,
               replacingExisting: replacesItem,
               mergingExistingDirectory: mergingExistingDirectoryTrees && item.isDirectory,
+              preservingAppleDoubleSidecars: removesSourceAfterCopy,
               progress: { progress in
                 reportThrottled(
                   FileTransferProgress(
