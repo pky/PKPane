@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import PKPane
@@ -69,6 +70,41 @@ struct ProviderFileTransferServiceTests {
       destination.writtenDestinations() == [
         FileLocation(remotePath: "/target/Reports/monthly.txt", providerID: destinationID)
       ])
+  }
+
+  @Test("名前が255バイトまでの転送先にも長い日本語名のファイルを転送できる")
+  func transfersLongNameWithinDestinationComponentLimit() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let name = String(repeating: "あ", count: 80)
+    let sourceURL = root.appending(path: name)
+    let content = Data("転送する内容".utf8)
+    try content.write(to: sourceURL)
+    let source = LocalFileProvider()
+    let item = try source.item(at: sourceURL)
+    let recordedNames = Mutex<[String]>([])
+    let destination = StreamTransferProvider(
+      id: FileProviderID(rawValue: "destination"),
+      stagedFileSize: Int64(content.count),
+      validateWriteDestination: { location in
+        let path = try #require(location.remotePath)
+        let name = try #require(path.split(separator: "/").last)
+        recordedNames.withLock { $0.append(String(name)) }
+        guard name.utf8.count <= 255 else { throw POSIXError(.ENAMETOOLONG) }
+      })
+    let destinationLocation = FileLocation(
+      remotePath: "/target/\(name)", providerID: destination.id)
+
+    try await ProviderFileTransferService().copy(
+      item: item, from: source, to: destinationLocation, using: destination)
+
+    let temporaryNames = recordedNames.withLock { $0 }
+    try #require(temporaryNames.count == 1)
+    #expect(temporaryNames[0].utf8.count <= 255)
+    #expect(temporaryNames[0].contains(".pkpane-transfer-"))
+    #expect(destination.writtenData(at: destinationLocation) == content)
+    #expect(destination.writtenDestinations() == [destinationLocation])
   }
 
   @Test("ローカルの隠しファイルと隠しフォルダも内容ごと転送する")
@@ -397,6 +433,7 @@ private final class StreamTransferProvider:
   private var writesByLocation: [FileLocation: Data] = [:]
   private let stagedFileSizeValue: Int64?
   private let itemSizeValue: Int64?
+  private let validateWriteDestination: @Sendable (FileLocation) throws -> Void
   private var stagedSizeRequests = 0
   private var itemSizeRequests = 0
   private let lock = NSLock()
@@ -406,13 +443,15 @@ private final class StreamTransferProvider:
     chunks: [Data] = [],
     children: [FileLocation: [FileItem]] = [:],
     stagedFileSize: Int64? = nil,
-    itemSize: Int64? = nil
+    itemSize: Int64? = nil,
+    validateWriteDestination: @escaping @Sendable (FileLocation) throws -> Void = { _ in }
   ) {
     self.id = id
     self.chunks = chunks
     self.children = children
     stagedFileSizeValue = stagedFileSize
     itemSizeValue = itemSize
+    self.validateWriteDestination = validateWriteDestination
   }
 
   func contents(of location: FileLocation) async throws -> [FileItem] {
@@ -454,6 +493,7 @@ private final class StreamTransferProvider:
     replacingExisting _: Bool,
     progress: @escaping @Sendable (Int64) -> Void
   ) async throws {
+    try validateWriteDestination(destination)
     lock.withLock { destinations.append(destination) }
     for try await chunk in chunks {
       let writtenCount = lock.withLock { () -> Int in
