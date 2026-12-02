@@ -208,6 +208,59 @@ struct PaneClickActivationTests {
     #expect(second.selectedRowIndexes == selection)
   }
 
+  @Test(
+    "パンくずをクリックするとビューの追加順にかかわらず右端の選択済みカラムにフォーカスする",
+    arguments: [false, true])
+  func breadcrumbFocusPrefersRightmostSelectedColumn(addRightmostFirst: Bool) throws {
+    let fixture = Fixture()
+    let columns = fixture.addThreeColumns(addRightmostFirst: addRightmostFirst)
+    let selection = IndexSet(integer: 1)
+    for column in columns {
+      try #require(!column.visibleRect.isEmpty)
+      column.selectRowIndexes(selection, byExtendingSelection: false)
+      try #require(column.selectedRowIndexes == selection)
+    }
+    try #require(fixture.hitView(at: fixture.breadcrumbPoint) === fixture.breadcrumb)
+
+    fixture.click(at: fixture.breadcrumbPoint)
+
+    #expect(fixture.activations == 1)
+    let focusedColumnIndex = columns.firstIndex { $0 === fixture.window.firstResponder }
+    #expect(focusedColumnIndex == 2, "firstResponder の位置は左端が0、中央が1、右端が2")
+    for column in columns {
+      #expect(column.selectedRowIndexes == selection)
+    }
+  }
+
+  @Test(
+    "パンくずをクリックすると未選択の右端カラムを飛ばして選択済みの中央にフォーカスする",
+    arguments: [false, true])
+  func breadcrumbFocusSkipsUnselectedRightmostColumn(addRightmostFirst: Bool) throws {
+    let fixture = Fixture()
+    let columns = fixture.addThreeColumns(addRightmostFirst: addRightmostFirst)
+    let left = columns[0]
+    let middle = columns[1]
+    let right = columns[2]
+    let selection = IndexSet(integer: 1)
+    for column in columns {
+      try #require(!column.visibleRect.isEmpty)
+    }
+    for column in [left, middle] {
+      column.selectRowIndexes(selection, byExtendingSelection: false)
+      try #require(column.selectedRowIndexes == selection)
+    }
+    try #require(right.selectedRowIndexes.isEmpty)
+    try #require(fixture.hitView(at: fixture.breadcrumbPoint) === fixture.breadcrumb)
+
+    fixture.click(at: fixture.breadcrumbPoint)
+
+    #expect(fixture.activations == 1)
+    #expect(fixture.window.firstResponder === middle)
+    #expect(left.selectedRowIndexes == selection)
+    #expect(middle.selectedRowIndexes == selection)
+    #expect(right.selectedRowIndexes.isEmpty)
+  }
+
   @Test("パンくずでは選択のある可視カラムがなければ最初の可視カラムにフォーカスする")
   func breadcrumbFocusFallsBackToFirstVisibleColumn() {
     let fixture = Fixture()
@@ -497,6 +550,25 @@ private final class Fixture {
     configure(table, in: scroll)
     window.contentView?.addSubview(scroll)
     return table
+  }
+
+  func addThreeColumns(addRightmostFirst: Bool) -> [NSTableView] {
+    targetScroll.frame.size.width = 60
+    let middleScroll = NSScrollView(frame: NSRect(x: 260, y: 0, width: 70, height: 150))
+    let rightScroll = NSScrollView(frame: NSRect(x: 330, y: 0, width: 70, height: 150))
+    let middle = NSTableView(frame: middleScroll.bounds)
+    let right = NSTableView(frame: rightScroll.bounds)
+    configure(middle, in: middleScroll)
+    configure(right, in: rightScroll)
+
+    targetScroll.removeFromSuperview()
+    let insertionOrder =
+      addRightmostFirst
+      ? [rightScroll, targetScroll, middleScroll] : [targetScroll, middleScroll, rightScroll]
+    for scroll in insertionOrder {
+      window.contentView?.addSubview(scroll)
+    }
+    return [target, middle, right]
   }
 
   func hitView(at location: NSPoint) -> NSView? {

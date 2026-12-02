@@ -138,7 +138,9 @@ final class PaneClickActivationMonitorView: NSView {
     let paneRect = convert(bounds.intersection(visibleRect), to: nil)
     let tables = visibleTables(in: contentView, intersecting: paneRect)
     return tables.first { $0.visibleRect.contains($0.convert(location, from: nil)) }
-      ?? tables.first { !$0.selectedRowIndexes.isEmpty }
+      ?? tables.lazy.filter { !$0.selectedRowIndexes.isEmpty }
+      .map { (table: $0, minX: $0.convert($0.bounds, to: nil).minX) }
+      .max { $0.minX < $1.minX }?.table
       ?? tables.first
   }
 
