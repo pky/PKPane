@@ -1,4 +1,5 @@
 import Foundation
+
 @preconcurrency import SMBClient
 
 /// 直接SMB転送で接続する共有と資格情報です。
