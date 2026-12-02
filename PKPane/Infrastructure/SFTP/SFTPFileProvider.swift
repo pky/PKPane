@@ -1677,9 +1677,9 @@ extension SFTPFileProvider: RemoteEditProvider {
     else {
       throw SFTPFileProviderError.invalidLocation
     }
-    let temporaryName = [
-      ".", localURL.lastPathComponent, ".pkpane-edit-", UUID().uuidString,
-    ].joined()
+    let temporaryName = TemporaryItemName.make(
+      prefix: ".", originalName: localURL.lastPathComponent,
+      suffix: ".pkpane-edit-" + UUID().uuidString)
     let temporary = parent.appending(pathComponent: temporaryName)!
     let cancellation = ChunkPipeCancellation()
     defer { cancellation.cancel() }

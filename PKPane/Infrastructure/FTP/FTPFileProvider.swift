@@ -716,7 +716,9 @@ extension FTPFileProvider: RemoteEditProvider {
     guard location.providerID == id,
       let parent = location.deletingLastPathComponent(),
       let temporary = parent.appending(
-        pathComponent: ".\(localURL.lastPathComponent).pkpane-edit-\(UUID().uuidString)")
+        pathComponent: TemporaryItemName.make(
+          prefix: ".", originalName: localURL.lastPathComponent,
+          suffix: ".pkpane-edit-" + UUID().uuidString))
     else { throw FTPFileProviderError.invalidLocation }
     let cancellation = ChunkPipeCancellation()
     defer { cancellation.cancel() }
