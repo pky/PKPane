@@ -555,8 +555,15 @@ extension MountedVolumeProvider: FileStreamTransferProvider {
       guard replacingExisting else { throw CocoaError(.fileWriteFileExists) }
       try FileManager.default.removeItem(at: destinationURL)
     }
-    FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
-    let handle = try FileHandle(forWritingTo: destinationURL)
+    let descriptor = open(destinationURL.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+    guard descriptor >= 0 else {
+      let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+      if code == .ENOENT {
+        throw CocoaError(.fileNoSuchFile)
+      }
+      throw POSIXError(code)
+    }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     defer { try? handle.close() }
     let writer = SMBTransferWriter(handle: handle)
     let clock = ContinuousClock()
