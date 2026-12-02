@@ -175,6 +175,21 @@ struct FinderAliasListingTests {
         == targetURL.resolvingSymlinksInPath().path)
   }
 
+  @Test("FinderInfoが返らず属性の参照前に消えた通常ファイルを一覧に残す")
+  func preservesVanishedRegularFileWithoutFinderInfo() throws {
+    let fixture = try Fixture()
+    defer { fixture.removeDirectory() }
+    let name = "Vanished.txt"
+
+    let item = try fixture.parseEntryWithoutFinderInfo(
+      named: name, objectType: 1, hasAttributeError: false)
+
+    #expect(item.name == name)
+    #expect(!item.isAliasFile)
+    #expect(!item.isDirectory)
+    #expect(!item.isSymbolicLink)
+  }
+
   @MainActor
   private struct Fixture {
     static let folderAliasName = "Folder Alias"
