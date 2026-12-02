@@ -978,8 +978,9 @@ extension LocalFileProvider: FileBrowserStreamingProvider {
             isAliasFile = (finderFlags & 0x8000) != 0  // kIsAlias
           } else {
             // FinderInfoを返さないファイルシステムでは、URLの属性でエイリアスを判定する。
-            let values = try url.resourceValues(forKeys: [.isAliasFileKey])
-            isAliasFile = values.isAliasFile ?? false
+            // 列挙後に消えたファイルがあっても、一覧の解析を続ける。
+            isAliasFile =
+              (try? url.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile ?? false
           }
         case GetattrlistbulkObjectType.symbolicLink:
           let values = try url.resourceValues(forKeys: [.isDirectoryKey])
