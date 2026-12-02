@@ -837,7 +837,8 @@ actor ArchiveService {
     }
     let destinationURL = directoryURL.appending(path: availableName).standardizedFileURL
     let temporaryURL = directoryURL.appending(
-      path: ".\(availableName).pkpane-\(UUID().uuidString)")
+      path: TemporaryItemName.make(
+        prefix: ".", originalName: availableName, suffix: ".pkpane-" + UUID().uuidString))
     defer { try? FileManager.default.removeItem(at: temporaryURL) }
     let cancellationProgress = Progress()
     try await withTaskCancellationHandler {

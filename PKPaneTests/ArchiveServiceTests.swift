@@ -1498,6 +1498,49 @@ struct ArchiveServiceTests {
     #expect(FileManager.default.fileExists(atPath: archive.path))
   }
 
+  @Test("長いアーカイブ名を保持しながら一時名を255バイト以内に収める")
+  func limitsTemporaryNameForLongArchiveName() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appending(path: "source.txt")
+    try Data("source".utf8).write(to: source)
+    // 保存名はUTF-8で211バイト、正準分解後は214バイトになる。
+    let name = "が" + String(repeating: "あ", count: 68) + ".zip"
+    let codec = RecordingArchiveCodec()
+    let service = ArchiveService(codec: codec)
+
+    let archive = try await service.createArchive(from: [source], in: root, name: name)
+
+    let temporaryName = try #require(codec.createDestinationURL).lastPathComponent
+    let utf8Bytes = temporaryName.utf8.count
+    let decomposedBytes = temporaryName.decomposedStringWithCanonicalMapping.utf8.count
+    #expect(archive.lastPathComponent == name)
+    #expect(temporaryName.hasPrefix("."))
+    #expect(temporaryName.contains(".pkpane-"))
+    #expect(
+      max(utf8Bytes, decomposedBytes) <= 255,
+      "一時名の上限は255バイト（UTF-8: \(utf8Bytes)、正準分解後: \(decomposedBytes)）")
+  }
+
+  @Test("短いアーカイブ名は従来の一時名形式を保持する")
+  func preservesTemporaryNameForShortArchiveName() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appending(path: "source.txt")
+    try Data("source".utf8).write(to: source)
+    let name = "sample.zip"
+    let codec = RecordingArchiveCodec()
+    let service = ArchiveService(codec: codec)
+
+    _ = try await service.createArchive(from: [source], in: root, name: name)
+
+    let temporaryName = try #require(codec.createDestinationURL).lastPathComponent
+    let prefix = ".\(name).pkpane-"
+    try #require(temporaryName.hasPrefix(prefix))
+    let suffix = String(temporaryName.dropFirst(prefix.count))
+    #expect(UUID(uuidString: suffix)?.uuidString == suffix)
+  }
+
   @Test("過剰な圧縮率のZIPは展開前に拒否する")
   func rejectsArchiveBombBeforeExtraction() async throws {
     let root = try temporaryDirectory()
@@ -1972,10 +2015,15 @@ struct ArchiveServiceTests {
 private final class RecordingArchiveCodec: ArchiveCodec, @unchecked Sendable {
   private let lock = NSLock()
   private var storedCreateCallCount = 0
+  private var storedCreateDestinationURL: URL?
   private var storedExtractCallCount = 0
 
   var createCallCount: Int {
     lock.withLock { storedCreateCallCount }
+  }
+
+  var createDestinationURL: URL? {
+    lock.withLock { storedCreateDestinationURL }
   }
 
   var extractCallCount: Int {
@@ -1988,7 +2036,10 @@ private final class RecordingArchiveCodec: ArchiveCodec, @unchecked Sendable {
     cancellationProgress: Progress,
     progress: @escaping @Sendable (ArchiveProgress) -> Void
   ) throws {
-    lock.withLock { storedCreateCallCount += 1 }
+    lock.withLock {
+      storedCreateCallCount += 1
+      storedCreateDestinationURL = destinationURL
+    }
     try Data().write(to: destinationURL)
   }
 
