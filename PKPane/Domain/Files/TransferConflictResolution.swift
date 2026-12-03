@@ -82,9 +82,11 @@ struct TransferItemOptions: Codable, Hashable, Sendable {
     var number = 1
     while true {
       let copySuffix = number == 1 ? "のコピー" : "のコピー\(number)"
+      let suffix = copySuffix + (extensionName.isEmpty ? "" : "." + extensionName)
+      let suffixFits =
+        max(suffix.utf8.count, suffix.decomposedStringWithCanonicalMapping.utf8.count) <= 255
       let candidate = TemporaryItemName.make(
-        prefix: "", originalName: stem,
-        suffix: copySuffix + (extensionName.isEmpty ? "" : "." + extensionName))
+        prefix: "", originalName: suffixFits ? stem : name, suffix: suffixFits ? suffix : copySuffix)
       if !occupiedNames.contains(candidate) { return candidate }
       number += 1
     }
