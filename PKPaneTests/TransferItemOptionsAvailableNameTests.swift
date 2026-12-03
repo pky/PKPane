@@ -17,6 +17,10 @@ struct TransferItemOptionsAvailableNameTests {
     let shortenedStem = name.dropLast(suffix.count)
     #expect(shortenedStem.count < stem.count)
     #expect(shortenedStem == stem.prefix(shortenedStem.count))
+    let nameWithNextCharacter = String(stem.prefix(shortenedStem.count + 1)) + suffix
+    #expect(
+      nameWithNextCharacter.utf8.count > 255
+        || nameWithNextCharacter.decomposedStringWithCanonicalMapping.utf8.count > 255)
   }
 
   @Test("長いフォルダ名はドットを含む部分も名前として扱い、複合絵文字を分割せず短縮する")
@@ -32,6 +36,29 @@ struct TransferItemOptionsAvailableNameTests {
     let shortenedStem = name.dropLast(suffix.count)
     #expect(shortenedStem.count < stem.count)
     #expect(shortenedStem == stem.prefix(shortenedStem.count))
+    let nameWithNextCharacter = String(stem.prefix(shortenedStem.count + 1)) + suffix
+    #expect(
+      nameWithNextCharacter.utf8.count > 255
+        || nameWithNextCharacter.decomposedStringWithCanonicalMapping.utf8.count > 255)
+  }
+
+  @Test(
+    "拡張子とコピー接尾辞が上限を超えるときは元の名前全体を末尾から短縮する",
+    arguments: [
+      "2024.会議録_" + String(repeating: "議", count: 80),
+      "a." + String(repeating: "x", count: 250),
+    ])
+  func shortensWholeFileNameWhenExtensionExceedsLimit(_ originalName: String) {
+    let suffix = "のコピー"
+    let name = TransferItemOptions.availableName(
+      for: originalName, isDirectory: false, occupiedNames: [])
+
+    #expect(name.utf8.count <= 255)
+    #expect(name.decomposedStringWithCanonicalMapping.utf8.count <= 255)
+    #expect(name.hasSuffix(suffix))
+    let shortenedName = name.dropLast(suffix.count)
+    #expect(!shortenedName.isEmpty)
+    #expect(originalName.hasPrefix(shortenedName))
   }
 
   @Test("短縮したコピー名が使用済みなら、連番を含めて255バイト以内に収める")
