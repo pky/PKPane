@@ -81,8 +81,13 @@ struct TransferItemOptions: Codable, Hashable, Sendable {
     let stem = extensionName.isEmpty ? name : value.deletingPathExtension
     var number = 1
     while true {
-      let suffix = number == 1 ? "のコピー" : "のコピー\(number)"
-      let candidate = stem + suffix + (extensionName.isEmpty ? "" : "." + extensionName)
+      let copySuffix = number == 1 ? "のコピー" : "のコピー\(number)"
+      let suffix = copySuffix + (extensionName.isEmpty ? "" : "." + extensionName)
+      let suffixFits =
+        max(suffix.utf8.count, suffix.decomposedStringWithCanonicalMapping.utf8.count) <= 255
+      let candidate = TemporaryItemName.make(
+        prefix: "", originalName: suffixFits ? stem : name,
+        suffix: suffixFits ? suffix : copySuffix)
       if !occupiedNames.contains(candidate) { return candidate }
       number += 1
     }
