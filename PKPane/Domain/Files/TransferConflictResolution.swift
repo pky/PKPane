@@ -86,7 +86,8 @@ struct TransferItemOptions: Codable, Hashable, Sendable {
       let suffixFits =
         max(suffix.utf8.count, suffix.decomposedStringWithCanonicalMapping.utf8.count) <= 255
       let candidate = TemporaryItemName.make(
-        prefix: "", originalName: suffixFits ? stem : name, suffix: suffixFits ? suffix : copySuffix)
+        prefix: "", originalName: suffixFits ? stem : name,
+        suffix: suffixFits ? suffix : copySuffix)
       if !occupiedNames.contains(candidate) { return candidate }
       number += 1
     }
