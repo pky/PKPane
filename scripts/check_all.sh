@@ -265,8 +265,28 @@ elif [[ "$check_mode" == "--build-only" || "$check_mode" == "--e2e-desktop-test"
       build
   if [[ "$check_mode" == "--e2e-desktop-test" ]]; then
     cd "$project_root/e2e"
-    npx e2e doctor
-    npx e2e run
+    if [[ ! -d node_modules ]]; then
+      npm ci
+    fi
+    doctor_status=0
+    doctor_report="$(npx --no-install e2e doctor --json)" || doctor_status=$?
+    printf '%s\n' "$doctor_report"
+    if (( doctor_status != 0 && doctor_status != 2 )); then
+      exit "$doctor_status"
+    fi
+    # エージェントを使わないテストなので、モデルの診断だけを判定から除く。
+    if ! printf '%s\n' "$doctor_report" | node -e '
+      const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (report.schemaVersion !== "doctor-1" || report.checks.some(({ id, status }) =>
+        id !== "model" && (status === "fail" || status === "warn")
+      )) {
+        process.exitCode = 1;
+      }
+    '; then
+      echo "e2e doctor の診断結果を確認してください。" >&2
+      exit 1
+    fi
+    npx --no-install e2e run
   fi
 elif [[ "$check_mode" == "--test" || "$check_mode" == "--only-testing" || "$check_mode" == "--sandbox-sidebar-test" ]]; then
   unit_test_entitlements_path="$adhoc_entitlements_path"

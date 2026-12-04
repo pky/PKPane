@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import ZIPFoundation
 
 struct PKPaneApp: App {
   @NSApplicationDelegateAdaptor(PKPaneAppDelegate.self) private var appDelegate
@@ -9,125 +8,18 @@ struct PKPaneApp: App {
   @State private var settingsModel = PKPaneSettingsModel()
 
   init() {
-    if ProcessInfo.processInfo.arguments.contains("-reset-folder-bookmark") {
-      resetUITestDefaultsIfNeeded()
-      UserDefaultsFolderBookmarkStore().removeBookmarkData()
-      UserDefaultsFolderLocationListStore(key: "favorite-folder-bookmarks")
-        .removeLocationListData()
-      UserDefaultsFolderLocationListStore(key: "recent-folder-bookmarks")
-        .removeLocationListData()
-      SFTPFolderFavoriteRepository().removeAll()
-      FileBrowserDisplayOptionsStore().remove()
-      AppearancePreferencesStore().remove()
-      TransferPreferencesStore.shared.remove()
-      ArchivePreferencesStore.shared.remove()
-      KeymapPreferencesStore.shared.remove()
-      settingsModel.reloadAppearancePreference()
-      settingsModel.reloadDefaultArchiveFormat()
-      settingsModel.reloadKeymap()
-      if ProcessInfo.processInfo.environment["PKPANE_UI_TESTING"] == "1" {
-        RemoteEditController.shared.resetForUITesting()
-      }
-    }
-    if testFolderPath != nil, let folderURL = try? makeUITestFolder() {
-      try? FolderBookmarkRepository(
-        storage: UserDefaultsFolderBookmarkStore(),
-        codec: SystemFolderBookmarkCodec()
-      ).save(folderURL)
-    }
-    if ProcessInfo.processInfo.arguments.contains("-ui-test-sftp-profile"),
-      let target = try? SFTPConnectionTarget(
-        host: "host-key-test.invalid",
-        port: 22,
-        username: "tester",
-        initialDirectory: "/srv/projects")
-    {
-      SFTPConnectionProfileStore().save(target)
-    }
-    if ProcessInfo.processInfo.arguments.contains("-ui-test-favorite-location"),
-      let folderURL = try? makeUITestFolder()
-    {
-      _ = try? FolderLocationListRepository(
-        storage: UserDefaultsFolderLocationListStore(key: "favorite-folder-bookmarks"),
-        codec: SystemFolderBookmarkCodec(),
-        mode: .favorites
-      ).add(folderURL.appending(path: "FavoriteFixture", directoryHint: .isDirectory))
-    }
-    if ProcessInfo.processInfo.arguments.contains("-ui-test-recent-nas-connection"),
-      let connection = try? RecentSMBConnection(host: "ui-test.local", shareName: "TestShare")
-    {
-      RecentSMBConnectionStore().record(connection)
-    }
+    let processInfo = ProcessInfo.processInfo
+    let arguments = processInfo.arguments
+    PKPaneLaunchFixtures.apply(
+      arguments: arguments,
+      environment: processInfo.environment,
+      actions: PKPaneStoredLaunchFixtureActions(arguments: arguments, settingsModel: settingsModel)
+    )
     let transferPreferences = TransferPreferencesStore.shared.load()
     Task {
       await TransferRateLimiter.shared.setBytesPerSecond(
         transferPreferences.bandwidthLimitBytesPerSecond)
     }
-  }
-
-  private func resetUITestDefaultsIfNeeded() {
-    guard ProcessInfo.processInfo.environment["PKPANE_UI_TESTING"] == "1",
-      let defaults = UserDefaults(suiteName: "com.pky.PKPane.ui-tests")
-    else {
-      return
-    }
-    defaults.removePersistentDomain(forName: "com.pky.PKPane.ui-tests")
-  }
-
-  private var testFolderPath: String? {
-    let arguments = ProcessInfo.processInfo.arguments
-    guard let index = arguments.firstIndex(of: "-ui-test-folder-path"),
-      arguments.indices.contains(index + 1)
-    else {
-      return nil
-    }
-    return arguments[index + 1]
-  }
-
-  private func makeUITestFolder() throws -> URL {
-    let fileManager = FileManager.default
-    // -ui-test-folder-pathが渡されていればその値(テストごとに一意な一時ディレクトリ)を
-    // 使う。従来はこの値を無視して常に固定パスを使っていたため、過去のテスト実行の
-    // 残骸ファイルが削除されず蓄積し続け、テスト間で意図しない状態共有が起きていた
-    // (testFolderPathはnilチェックのためだけに参照され、値自体は使われていなかった)。
-    let defaultFolderURL = fileManager.temporaryDirectory
-      .appending(path: "PKPaneUITestFixture", directoryHint: .isDirectory)
-    let folderURL = testFolderPath.map { URL(filePath: $0) } ?? defaultFolderURL
-    let documentsURL = folderURL.appending(path: "Documents/caria", directoryHint: .isDirectory)
-    try fileManager.createDirectory(at: documentsURL, withIntermediateDirectories: true)
-    if ProcessInfo.processInfo.arguments.contains("-ui-test-favorite-location") {
-      try fileManager.createDirectory(
-        at: folderURL.appending(path: "FavoriteFixture", directoryHint: .isDirectory),
-        withIntermediateDirectories: true)
-    }
-
-    let linkURL = folderURL.appending(path: "caria-link", directoryHint: .notDirectory)
-    if !fileManager.fileExists(atPath: linkURL.path) {
-      try fileManager.createSymbolicLink(
-        atPath: linkURL.path,
-        withDestinationPath: "Documents/caria")
-    }
-    try fileManager.createDirectory(
-      at: folderURL.appending(path: ".hidden-folder", directoryHint: .isDirectory),
-      withIntermediateDirectories: true)
-
-    let reportURL = folderURL.appending(path: "report.txt", directoryHint: .notDirectory)
-    if !fileManager.fileExists(atPath: reportURL.path) {
-      try Data("表示形式テスト".utf8).write(to: reportURL)
-    }
-    let deleteMeURL = folderURL.appending(path: "delete-me.txt", directoryHint: .notDirectory)
-    if !fileManager.fileExists(atPath: deleteMeURL.path) {
-      try Data("複数削除テスト".utf8).write(to: deleteMeURL)
-    }
-    let archiveURL = folderURL.appending(path: "archive.zip", directoryHint: .notDirectory)
-    if ProcessInfo.processInfo.arguments.contains("-ui-test-zip-fixture") {
-      try? fileManager.removeItem(at: archiveURL)
-      let archive = try Archive(url: archiveURL, accessMode: .create)
-      try archive.addEntry(with: "inside.txt", fileURL: reportURL, compressionMethod: .deflate)
-    } else {
-      try? fileManager.removeItem(at: archiveURL)
-    }
-    return folderURL
   }
 
   var body: some Scene {

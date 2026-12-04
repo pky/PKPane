@@ -7,8 +7,8 @@ test.describe('起動', () => {
 
     await expect(screen.getByTestId('provider-browser-pane-primary')).toBeAttached();
     await expect(screen.getByTestId('provider-browser-pane-secondary')).toBeAttached();
-    // UI テスト用モードでは作業状態をテスト用フォルダから読むため、両ペインがそのフォルダを開く。
-    // モードに入っていなければ普段の作業状態が復元され、別の場所を開く。
+    // UI テストモードで起動すると、指定したフォルダのブックマークが保存され、両ペインがそのフォルダを開く。
+    // 通常起動ではフィクスチャ用の引数が無視され、期待するフォルダが開かないためテストが失敗する。
     const fixture = /\/PKPaneDesktopUITest$/;
     await expect(screen.getByTestId('provider-browser-breadcrumbs')).toHaveAccessibleName(fixture);
     await expect(screen.getByTestId('provider-browser-breadcrumbs-secondary')).toHaveAccessibleName(fixture);
