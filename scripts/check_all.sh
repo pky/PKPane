@@ -265,9 +265,8 @@ elif [[ "$check_mode" == "--build-only" || "$check_mode" == "--e2e-desktop-test"
       build
   if [[ "$check_mode" == "--e2e-desktop-test" ]]; then
     cd "$project_root/e2e"
-    if [[ ! -d node_modules ]]; then
-      npm ci
-    fi
+    # 途中で止まった導入や、lock の版上げに取り残された node_modules を使わないよう毎回入れ直す。
+    npm ci
     doctor_status=0
     doctor_report="$(npx --no-install e2e doctor --json)" || doctor_status=$?
     printf '%s\n' "$doctor_report"
