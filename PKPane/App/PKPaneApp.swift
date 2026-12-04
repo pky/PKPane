@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 import ZIPFoundation
 
-@main
 struct PKPaneApp: App {
   @NSApplicationDelegateAdaptor(PKPaneAppDelegate.self) private var appDelegate
   @State private var appMenuModel = AppMenuModel()
