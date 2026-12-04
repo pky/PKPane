@@ -22,7 +22,6 @@ export default {
           '-pkpane-ui-testing',
           '-reset-folder-bookmark',
           '-ui-test-folder-path', fixturePath,
-          '-ui-test-network-saved-location',
         ],
       },
     },
