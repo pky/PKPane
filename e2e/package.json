@@ -1,0 +1,13 @@
+{
+  "name": "pkpane-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "doctor": "e2e doctor",
+    "e2e": "e2e run"
+  },
+  "devDependencies": {
+    "@e2e-dev/desktop": "0.1.1",
+    "e2e": "0.26.1"
+  }
+}

@@ -18,9 +18,9 @@ cd "$project_root"
 readonly check_mode="${1:---build-only}"
 
 case "$check_mode" in
-  --build-only|--release-archive|--preview-archive|--test|--only-testing|--sandbox-sidebar-test|--format-files|--browser-performance-test|--sftp-ui-test|--ftp-ui-test|--ftp-live-test|--ftp-live-write-test|--ftp-live-sandbox-test|--ftp-loopback-test|--sftp-loopback-test|--sftp-jump-loopback-test|--sftp-auth-matrix-test|--workspace-ui-test|--toolbar-appearance-ui-test|--transfer-ui-test|--provider-rename-ui-test|--nas-delete-ui-test|--sftp-two-pane-ui-test|--remote-edit-ui-test|--archive-ui-test|--archive-extract-ui-test) ;;
+  --build-only|--e2e-desktop-test|--release-archive|--preview-archive|--test|--only-testing|--sandbox-sidebar-test|--format-files|--browser-performance-test|--sftp-ui-test|--ftp-ui-test|--ftp-live-test|--ftp-live-write-test|--ftp-live-sandbox-test|--ftp-loopback-test|--sftp-loopback-test|--sftp-jump-loopback-test|--sftp-auth-matrix-test|--workspace-ui-test|--toolbar-appearance-ui-test|--transfer-ui-test|--provider-rename-ui-test|--nas-delete-ui-test|--sftp-two-pane-ui-test|--remote-edit-ui-test|--archive-ui-test|--archive-extract-ui-test) ;;
   *)
-    echo "使用方法: scripts/check_all.sh [--build-only|--release-archive|--preview-archive|--test|--only-testing|--format-files|--browser-performance-test|--sftp-ui-test|--ftp-ui-test|--ftp-live-test|--ftp-live-write-test|--ftp-live-sandbox-test|--sftp-jump-loopback-test|--sftp-auth-matrix-test|--workspace-ui-test|--toolbar-appearance-ui-test|--transfer-ui-test|--provider-rename-ui-test|--nas-delete-ui-test|--sftp-two-pane-ui-test|--remote-edit-ui-test|--archive-ui-test|--archive-extract-ui-test]"
+    echo "使用方法: scripts/check_all.sh [--build-only|--e2e-desktop-test|--release-archive|--preview-archive|--test|--only-testing|--format-files|--browser-performance-test|--sftp-ui-test|--ftp-ui-test|--ftp-live-test|--ftp-live-write-test|--ftp-live-sandbox-test|--sftp-jump-loopback-test|--sftp-auth-matrix-test|--workspace-ui-test|--toolbar-appearance-ui-test|--transfer-ui-test|--provider-rename-ui-test|--nas-delete-ui-test|--sftp-two-pane-ui-test|--remote-edit-ui-test|--archive-ui-test|--archive-extract-ui-test]"
     echo "局所単体検証: scripts/check_all.sh --only-testing PKPaneTests/スイート[/メソッド] ..."
     echo "Sandboxのホーム・サイドバー検証: scripts/check_all.sh --sandbox-sidebar-test"
     echo "配布署名Release Archive: scripts/check_all.sh --release-archive"
@@ -250,7 +250,7 @@ elif [[ "$check_mode" == "--preview-archive" ]]; then
       archive
   "$project_root/scripts/verify_mas_build.sh" "$preview_archive_path/Products/Applications/PKPane.app"
   echo "検証用ad-hoc署名Release Archiveと静的構成を確認しました: $preview_archive_path"
-elif [[ "$check_mode" == "--build-only" ]]; then
+elif [[ "$check_mode" == "--build-only" || "$check_mode" == "--e2e-desktop-test" ]]; then
   xcodebuild \
       -project PKPane.xcodeproj \
       -scheme PKPane \
@@ -263,6 +263,30 @@ elif [[ "$check_mode" == "--build-only" ]]; then
       CODE_SIGN_ENTITLEMENTS="$adhoc_entitlements_path" \
       -quiet \
       build
+  if [[ "$check_mode" == "--e2e-desktop-test" ]]; then
+    cd "$project_root/e2e"
+    # 途中で止まった導入や、lock の版上げに取り残された node_modules を使わないよう毎回入れ直す。
+    npm ci
+    doctor_status=0
+    doctor_report="$(npx --no-install e2e doctor --json)" || doctor_status=$?
+    printf '%s\n' "$doctor_report"
+    if (( doctor_status != 0 && doctor_status != 2 )); then
+      exit "$doctor_status"
+    fi
+    # エージェントを使わないテストなので、モデルの診断だけを判定から除く。
+    if ! printf '%s\n' "$doctor_report" | node -e '
+      const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (report.schemaVersion !== "doctor-1" || report.checks.some(({ id, status }) =>
+        id !== "model" && (status === "fail" || status === "warn")
+      )) {
+        process.exitCode = 1;
+      }
+    '; then
+      echo "e2e doctor の診断結果を確認してください。" >&2
+      exit 1
+    fi
+    npx --no-install e2e run
+  fi
 elif [[ "$check_mode" == "--test" || "$check_mode" == "--only-testing" || "$check_mode" == "--sandbox-sidebar-test" ]]; then
   unit_test_entitlements_path="$adhoc_entitlements_path"
   if [[ "$check_mode" == "--sandbox-sidebar-test" ]]; then
