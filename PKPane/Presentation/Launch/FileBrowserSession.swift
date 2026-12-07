@@ -4419,6 +4419,14 @@ final class FileBrowserSession {
     guard !parentColumn.items.contains(where: { $0.location == childLocation }) else { return }
     var state = columnState
     guard state.select([], inColumnAt: index) != nil else { return }
+    // 消えたフォルダを列挙中のload()が、後から親の現在地へ古い一覧やエラーを書き戻さないよう止める。
+    if isLoading || isRefreshing {
+      loadTask?.cancel()
+      loadTask = nil
+      isLoading = false
+      isRefreshing = false
+      hasPendingWatcherEvent = false
+    }
     columnState = state
     cancelColumnLoadsOutsideDisplayedColumns()
     removeCloudStatusesOutsideDisplayedDirectories()
