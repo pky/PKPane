@@ -204,6 +204,10 @@ enum PKPaneErrorClassifier {
     {
       return fixed(.accessDenied, "項目へアクセスする権限がありません。")
     }
+    // 一覧やファイル操作の生ENOENTは項目の消失。共有名の誤りはSMBMountErrorで届くため区別できる。
+    if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOENT) {
+      return fixed(.notFound, "項目が見つかりません。")
+    }
 
     switch ConnectionErrorClassifier.classify(error) {
     case .unreachable:
