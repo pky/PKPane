@@ -331,6 +331,66 @@ struct FileBrowserExternalChangeRefreshTests {
       fixture.columnNames(at: fixture.first)?.contains("external.txt") == true
     }
   }
+
+  @Test("T9 右端のフォルダを外部で消すと残っている親カラムが右端になる")
+  func closesDeletedCurrentColumn() async throws {
+    let fixture = try Fixture()
+    defer { fixture.close() }
+    try await fixture.openDeepestColumn()
+    try await Task.sleep(for: .milliseconds(300))
+
+    try FileManager.default.removeItem(at: try #require(fixture.deepest.localURL))
+    let closed = await waitUntil("消したフォルダのカラムが閉じませんでした") {
+      fixture.session.columnState.columns.map(\.location)
+        == [fixture.root, fixture.first, fixture.second]
+    }
+    try #require(closed)
+    #expect(fixture.session.currentLocation == fixture.second)
+    #expect(fixture.session.columnState.columns.last?.selectedItemURLs.isEmpty == true)
+    #expect(fixture.session.items.isEmpty)
+    #expect(fixture.session.errorMessage == nil)
+  }
+
+  @Test("T10 途中のフォルダを外部で消すとその右のカラムをすべて閉じる")
+  func closesColumnsBelowDeletedAncestor() async throws {
+    let fixture = try Fixture()
+    defer { fixture.close() }
+    try await fixture.openDeepestColumn()
+    try await Task.sleep(for: .milliseconds(300))
+
+    try FileManager.default.removeItem(at: try #require(fixture.second.localURL))
+    let closed = await waitUntil("消したフォルダより右のカラムが閉じませんでした") {
+      fixture.session.columnState.columns.map(\.location) == [fixture.root, fixture.first]
+    }
+    try #require(closed)
+    #expect(fixture.session.currentLocation == fixture.first)
+    #expect(fixture.session.errorMessage == nil)
+  }
+
+  @Test("T11 一覧エラーのあと読み込み済みのカラムへ移るとエラー表示が消える")
+  func clearsListingErrorWhenMovingToLoadedColumn() async throws {
+    let fixture = try Fixture()
+    let unreadableURL = try #require(fixture.deepest.localURL).appending(
+      path: "unreadable", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: unreadableURL, withIntermediateDirectories: false)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: unreadableURL.path)
+      fixture.close()
+    }
+    try await fixture.openDeepestColumn()
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o000], ofItemAtPath: unreadableURL.path)
+
+    try fixture.select("unreadable", in: fixture.deepest)
+    let failed = await waitUntil("読めないフォルダで一覧エラーが出ませんでした") {
+      fixture.session.errorMessage != nil
+    }
+    try #require(failed)
+    try fixture.select("one", in: fixture.root)
+    try await fixture.waitForColumn(fixture.first)
+    #expect(fixture.session.errorMessage == nil)
+  }
 }
 
 @MainActor
