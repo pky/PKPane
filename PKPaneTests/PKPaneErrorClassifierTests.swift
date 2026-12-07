@@ -35,6 +35,23 @@ struct PKPaneErrorClassifierTests {
       ).category == .authenticationFailed)
   }
 
+  @Test("ローカルの生POSIX ENOENTは項目が見つからないと表示し、SMBの共有不明はそのまま残す")
+  func localMissingItemIsNotShareNotFound() {
+    let errors: [any Error] = [
+      POSIXError(.ENOENT),
+      NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT)),
+    ]
+    for error in errors {
+      let classified = PKPaneErrorClassifier.classify(error)
+      #expect(classified.category == .notFound)
+      #expect(classified.displayMessage.contains("項目が見つかりません。"))
+      #expect(!classified.displayMessage.contains("共有"))
+    }
+    let mountFailure = PKPaneErrorClassifier.classify(SMBMountError.connectionFailed(ENOENT))
+    #expect(mountFailure.category == .notFound)
+    #expect(mountFailure.displayMessage.contains("共有が見つかりません。"))
+  }
+
   @Test("既存ドメインエラーを設計カテゴリへ分類する")
   func classifiesRepresentativeDomainErrors() {
     let partialFailure = TransferJobPartialFailure(
