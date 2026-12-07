@@ -4131,10 +4131,15 @@ final class FileBrowserSession {
     {
       synchronizeColumnItems(snapshot.items, at: destination)
       finishColumnLoading(at: destination)
+      errorMessage = nil
       followColumnLocation(destination, items: snapshot.items)
       return
     }
 
+    // 読み込み済みの別カラムへ移ったら、前の場所で出た一覧エラーを残さない。
+    if !destinationColumn.isLoading, destination != currentLocation {
+      errorMessage = nil
+    }
     followColumnLocation(destination, items: destinationColumn.items)
     if destinationColumn.isLoading {
       loadColumn(at: destination)
@@ -4396,10 +4401,37 @@ final class FileBrowserSession {
             includesHiddenItems: includingHidden,
             directoryModifiedAt: directoryModifiedAt), at: location)
         self.synchronizeColumnItems(loadedItems, at: location)
+        self.closeColumnsBelowMissingChild(of: location)
       } catch {
         // 無音の再検証では既存のカラム表示を保つ。
       }
     }
+  }
+
+  /// 右隣のカラムのフォルダが親の一覧から消えていたら、消えた階層より右を閉じて
+  /// 親カラムを右端にする。消えたフォルダの古い中身を表示し続けないため。
+  private func closeColumnsBelowMissingChild(of location: FileLocation) {
+    guard let index = columnState.columns.firstIndex(where: { $0.location == location }),
+      columnState.columns.indices.contains(index + 1)
+    else { return }
+    let parentColumn = columnState.columns[index]
+    let childLocation = columnState.columns[index + 1].location
+    guard !parentColumn.items.contains(where: { $0.location == childLocation }) else { return }
+    var state = columnState
+    guard state.select([], inColumnAt: index) != nil else { return }
+    // 消えたフォルダを列挙中のload()が、後から親の現在地へ古い一覧やエラーを書き戻さないよう止める。
+    if isLoading || isRefreshing {
+      loadTask?.cancel()
+      loadTask = nil
+      isLoading = false
+      isRefreshing = false
+      hasPendingWatcherEvent = false
+    }
+    columnState = state
+    cancelColumnLoadsOutsideDisplayedColumns()
+    removeCloudStatusesOutsideDisplayedDirectories()
+    errorMessage = nil
+    followColumnLocation(location, items: parentColumn.items)
   }
 
   private func synchronizeColumnItems(_ items: [FileItem], at location: FileLocation) {
