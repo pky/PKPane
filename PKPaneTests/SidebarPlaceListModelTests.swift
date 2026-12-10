@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import PKPane
@@ -34,6 +35,31 @@ struct SidebarPlaceListModelTests {
     #expect(model.availableCapacity(for: local.url) == 136_530_000_000)
     #expect(model.availableCapacity(for: network.url) == 7_900_000_000_000)
     #expect(model.places.map(\.displayName) == ["Macintosh HD"])
+  }
+
+  @Test("空き容量の再取得でサイドバーが参照する容量を更新する")
+  func refreshUpdatesAvailableCapacity() async {
+    let mountedVolume = volume("/Volumes/Archive", name: "Archive", availableCapacity: 1_000)
+    let capacity = Mutex<Int64>(1_000)
+    let path = mountedVolume.url.standardizedFileURL.path
+    let model = SidebarPlaceListModel(
+      notificationCenter: NotificationCenter(),
+      mountedVolumesProvider: { [mountedVolume] },
+      volumeCapacitiesProvider: { [path: capacity.withLock { $0 }] },
+      cloudStorageDirectoriesProvider: { [] },
+      homeDirectory: URL(filePath: "/Users/tester"),
+      fileExists: { _ in false },
+      displayNameProvider: { $0.lastPathComponent })
+
+    model.start()
+    #expect(model.availableCapacity(for: mountedVolume.url) == 1_000)
+
+    capacity.withLock { $0 = 800 }
+    model.refreshAvailableCapacities()
+
+    await waitUntil("再取得した空き容量が反映されませんでした") {
+      model.availableCapacity(for: mountedVolume.url) == 800
+    }
   }
 
   @Test("iCloud Driveを場所の項目として保持する")

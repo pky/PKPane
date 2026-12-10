@@ -214,6 +214,7 @@ struct LaunchView: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
     {
       _ in
+      sidebarPlaces.refreshAvailableCapacities()
       appMenuModel.invalidateOpenWithApplications()
       appMenuModel.update(context: appMenuContext, ownerID: windowMenuOwnerID)
       providerBrowser?.workspace.recordPaneDiagnostic("アプリ前景復帰")
