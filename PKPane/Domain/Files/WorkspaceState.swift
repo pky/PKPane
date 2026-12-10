@@ -64,18 +64,30 @@ struct WorkspaceTabState: Codable, Equatable, Sendable, Identifiable {
   let id: UUID
   let location: WorkspaceLocationState
   let viewMode: FileBrowserViewMode
+  let sortOrder: FileItemSortOrder
+  let sortAscending: Bool
 
-  init(id: UUID, location: WorkspaceLocationState, viewMode: FileBrowserViewMode) {
+  init(
+    id: UUID,
+    location: WorkspaceLocationState,
+    viewMode: FileBrowserViewMode,
+    sortOrder: FileItemSortOrder = .name,
+    sortAscending: Bool = true
+  ) {
     self.id = id
     self.location = location
     self.viewMode =
       FileBrowserViewMode.selectableCases.contains(viewMode) ? viewMode : .list
+    self.sortOrder = sortOrder
+    self.sortAscending = sortAscending
   }
 
   private enum CodingKeys: String, CodingKey {
     case id
     case location
     case viewMode
+    case sortOrder
+    case sortAscending
   }
 
   init(from decoder: any Decoder) throws {
@@ -88,6 +100,9 @@ struct WorkspaceTabState: Codable, Equatable, Sendable, Identifiable {
       restoredViewMode.flatMap {
         FileBrowserViewMode.selectableCases.contains($0) ? $0 : nil
       } ?? .list
+    let restoredSortOrder = try container.decodeIfPresent(String.self, forKey: .sortOrder)
+    sortOrder = restoredSortOrder.flatMap(FileItemSortOrder.init(rawValue:)) ?? .name
+    sortAscending = try container.decodeIfPresent(Bool.self, forKey: .sortAscending) ?? true
   }
 
   func encode(to encoder: any Encoder) throws {
@@ -95,6 +110,8 @@ struct WorkspaceTabState: Codable, Equatable, Sendable, Identifiable {
     try container.encode(id, forKey: .id)
     try container.encode(location, forKey: .location)
     try container.encode(viewMode.rawValue, forKey: .viewMode)
+    try container.encode(sortOrder.rawValue, forKey: .sortOrder)
+    try container.encode(sortAscending, forKey: .sortAscending)
   }
 }
 

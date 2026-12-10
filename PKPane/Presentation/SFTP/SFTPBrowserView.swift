@@ -150,7 +150,12 @@ final class ProviderBrowserSession: Identifiable {
         width: detailsInspectorWidth))
   }
 
-  func prepareForPresentation() {
+  func prepareForPresentation(
+    displayOptionsStore: FileBrowserDisplayOptionsStore = FileBrowserDisplayOptionsStore()
+  ) {
+    // ビューを表示する前に、先行する一覧取得へ保存済みの設定を渡す。
+    workspace.setShowsHiddenFiles(
+      displayOptionsStore.load().showsHiddenFiles, reloadVisibleTabs: false)
     if !workspace.activeTab.browser.isWorkspaceRemotePlaceholder {
       workspace.activeTab.browser.loadIfNeeded()
     }
@@ -339,7 +344,6 @@ struct ProviderBrowserView: View {
   @State private var renamedItemName = ""
   @Binding private var browserViewMode: FileBrowserViewMode
   @State private var displayOptions: FileBrowserDisplayOptions
-  @State private var showsHiddenFiles = false
   @State private var isPresentingDisplayOptions = false
   @State private var isPresentingGoToFolder = false
   @State private var isPresentingTransferDestination = false
@@ -540,7 +544,7 @@ struct ProviderBrowserView: View {
         goToPath = activeModel.currentPathDescription
         isPresentingGoToFolder = true
       case .toggleHiddenFiles:
-        showsHiddenFiles.toggle()
+        displayOptions.showsHiddenFiles.toggle()
       case .openSelectedItem:
         workspace.openSelectedItem(in: workspace.activePane)
       case .openWithApplication:
@@ -632,11 +636,11 @@ struct ProviderBrowserView: View {
       }
       self.command = nil
     }
-    .onChange(of: showsHiddenFiles) { _, showsHiddenFiles in
-      workspace.setShowsHiddenFiles(showsHiddenFiles)
-    }
-    .onChange(of: displayOptions) { _, newValue in
+    .onChange(of: displayOptions) { oldValue, newValue in
       displayOptionsStore.save(newValue)
+      if oldValue.showsHiddenFiles != newValue.showsHiddenFiles {
+        workspace.setShowsHiddenFiles(newValue.showsHiddenFiles)
+      }
     }
     .sheet(isPresented: $isPresentingDisplayOptions) {
       FileBrowserDisplayOptionsView(
@@ -653,7 +657,7 @@ struct ProviderBrowserView: View {
             guard ascending != workspace.activeTab.sortAscending else { return }
             workspace.toggleSortDirection()
           }),
-        showsHiddenFiles: $showsHiddenFiles
+        showsHiddenFiles: $displayOptions.showsHiddenFiles
       )
     }
     .alert("フォルダへ移動", isPresented: $isPresentingGoToFolder) {
@@ -1058,6 +1062,8 @@ struct ProviderBrowserView: View {
         browser.beginColumnBrowsing()
       }
       browser.restoreRemoteEdits(using: remoteEditController)
+      browser.setShowsHiddenFiles(
+        displayOptions.showsHiddenFiles, reload: !browser.isWorkspaceRemotePlaceholder)
       if !browser.isWorkspaceRemotePlaceholder {
         browser.loadIfNeeded()
       }
@@ -1319,7 +1325,7 @@ struct ProviderBrowserView: View {
       matching: "",
       sortOrder: tab.sortOrder,
       ascending: tab.sortAscending,
-      includesHiddenItems: showsHiddenFiles)
+      includesHiddenItems: displayOptions.showsHiddenFiles)
   }
 
   /// .list専用: 展開状態を反映した深さ付き行配列。.iconはこれを使わない
@@ -1329,7 +1335,7 @@ struct ProviderBrowserView: View {
       matching: "",
       sortOrder: tab.sortOrder,
       ascending: tab.sortAscending,
-      includesHiddenItems: showsHiddenFiles)
+      includesHiddenItems: displayOptions.showsHiddenFiles)
   }
 
   private func visibleColumns(for tab: FileWorkspaceTab) -> [FileBrowserColumn] {
@@ -1337,7 +1343,7 @@ struct ProviderBrowserView: View {
       matching: "",
       sortOrder: tab.sortOrder,
       ascending: tab.sortAscending,
-      includesHiddenItems: showsHiddenFiles)
+      includesHiddenItems: displayOptions.showsHiddenFiles)
   }
 
   private func applyQuickSelect() {

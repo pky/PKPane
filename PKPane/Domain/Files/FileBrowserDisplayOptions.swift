@@ -18,6 +18,7 @@ struct FileBrowserDisplayOptions: Codable, Equatable {
   var showsModifiedAtColumn: Bool = true
   var showsLocationColumn: Bool = false
   var showsTagsColumn: Bool = false
+  var showsHiddenFiles: Bool = false
   /// アイコン表示・リスト・カラム表示で共有するアイコンサイズ4段階。
   var iconSize: IconGridSize = .medium
   /// 最後に選んだ表示モード。ツールバー・メニューバー・表示オプションで同じ値を共有する。
@@ -39,6 +40,7 @@ struct FileBrowserDisplayOptions: Codable, Equatable {
     showsModifiedAtColumn: Bool = true,
     showsLocationColumn: Bool = false,
     showsTagsColumn: Bool = false,
+    showsHiddenFiles: Bool = false,
     iconSize: IconGridSize = .medium,
     viewMode: FileBrowserViewMode = .list,
     columnWidth: Double = FileBrowserColumnWidth.defaultValue
@@ -48,6 +50,7 @@ struct FileBrowserDisplayOptions: Codable, Equatable {
     self.showsModifiedAtColumn = showsModifiedAtColumn
     self.showsLocationColumn = showsLocationColumn
     self.showsTagsColumn = showsTagsColumn
+    self.showsHiddenFiles = showsHiddenFiles
     self.iconSize = iconSize
     self.viewMode = viewMode
     self.columnWidth = FileBrowserColumnWidth.clamped(columnWidth)
@@ -55,7 +58,7 @@ struct FileBrowserDisplayOptions: Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case showsKindColumn, showsSizeColumn, showsModifiedAtColumn, showsLocationColumn,
-      showsTagsColumn, iconSize, viewMode, columnWidth
+      showsTagsColumn, showsHiddenFiles, iconSize, viewMode, columnWidth
   }
 
   init(from decoder: Decoder) throws {
@@ -67,6 +70,7 @@ struct FileBrowserDisplayOptions: Codable, Equatable {
     showsLocationColumn =
       try container.decodeIfPresent(Bool.self, forKey: .showsLocationColumn) ?? false
     showsTagsColumn = try container.decodeIfPresent(Bool.self, forKey: .showsTagsColumn) ?? false
+    showsHiddenFiles = try container.decodeIfPresent(Bool.self, forKey: .showsHiddenFiles) ?? false
     iconSize = try container.decodeIfPresent(IconGridSize.self, forKey: .iconSize) ?? .medium
     let decodedViewMode =
       try container.decodeIfPresent(FileBrowserViewMode.self, forKey: .viewMode) ?? .list
