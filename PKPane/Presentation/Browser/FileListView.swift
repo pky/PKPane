@@ -502,7 +502,7 @@ enum FileListColumn: String, Hashable {
   }
 
   /// 列の初期幅。サイズ・更新日時・場所は内容を読みやすい希望幅を持ち、ペイン縮小時だけ
-  /// minWidthまで段階的に圧縮する。nameは残り幅を受け取るため広めにする。
+  /// minWidthまで段階的に圧縮する。nameはペイン幅の確定前に使う幅を持つ。
   var defaultWidth: CGFloat {
     switch self {
     case .name: 480
@@ -526,7 +526,7 @@ enum FileListColumn: String, Hashable {
 }
 
 /// ペイン幅の増減に応じて列幅を増分配分するための値型。
-/// preferredWidthsはサイズ・更新日時・場所について、最後にユーザーが指定した幅を保持する。
+/// preferredWidthsは手動指定された幅と、サイズ・更新日時・場所の既定幅を保持する。
 struct FileListColumnWidthState: Equatable {
   var currentWidths: [FileListColumn: CGFloat]
   var preferredWidths: [FileListColumn: CGFloat]
@@ -549,17 +549,18 @@ enum FileListColumnWidthPolicy {
   }
 
   /// 初期配置と列再構築時に、現在のクリップ幅へ列を絶対配分する。
-  /// 補助列はユーザーの希望幅を優先し、残りを名前列へ与える。名前列が最小幅に達しても
-  /// 収まらない場合だけ、通常の縮小順と同じく場所、更新日時、サイズの順で圧縮する。
+  /// 名前列は手動の希望幅を優先し、未指定なら残り幅を使う。収まらないときは
+  /// 場所、更新日時、サイズ、名前の順で最小幅まで圧縮する。
   static func fitting(
     availableWidth: CGFloat,
     state: FileListColumnWidthState
   ) -> FileListColumnWidthState {
     var result = state
-    for column in [FileListColumn.size, .modifiedAt, .location] {
-      guard result.currentWidths[column] != nil else { continue }
+    for column in state.currentWidths.keys where column != .name {
+      let defaultWidth =
+        [FileListColumn.size, .modifiedAt, .location].contains(column) ? column.defaultWidth : nil
+      guard let preferredWidth = result.preferredWidths[column] ?? defaultWidth else { continue }
       let minimumWidth = result.minimumWidths[column] ?? column.minWidth
-      let preferredWidth = result.preferredWidths[column] ?? column.defaultWidth
       result.currentWidths[column] = max(minimumWidth, preferredWidth)
     }
 
@@ -568,10 +569,11 @@ enum FileListColumnWidthPolicy {
     let otherWidth = result.currentWidths.reduce(CGFloat.zero) { partialResult, entry in
       entry.key == .name ? partialResult : partialResult + entry.value
     }
-    result.currentWidths[.name] = max(nameMinimumWidth, availableWidth - otherWidth)
+    let preferredNameWidth = result.preferredWidths[.name] ?? (availableWidth - otherWidth)
+    result.currentWidths[.name] = max(nameMinimumWidth, preferredNameWidth)
 
     var shortage = max(0, result.currentWidths.values.reduce(0, +) - availableWidth)
-    for column in [FileListColumn.location, .modifiedAt, .size] {
+    for column in [FileListColumn.location, .modifiedAt, .size, .name] {
       guard shortage > 0, let currentWidth = result.currentWidths[column] else { continue }
       let minimumWidth = result.minimumWidths[column] ?? column.minWidth
       let reduction = min(shortage, max(0, currentWidth - minimumWidth))
@@ -1032,8 +1034,7 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       tableView.setAccessibilityIdentifier(identifier)
     }
 
-    // 列構成(表示ON/OFF)が変わった場合だけ列を再構築する。両ペインは各々のNSTableViewが
-    // 自分の列幅を持つ(共有stateには持たせない)ため、ここでは表示ON/OFFの変化だけを見る。
+    // 列構成が変わった場合だけ再構築し、保存した希望幅を読み直す。
     let visibleColumnSignature = displayOptions.visibleColumnSignature
     let columnsChanged =
       coordinator.lastPresentation != presentation
@@ -1160,16 +1161,22 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
     /// ペイン幅の差分配分に使う直前の実効列幅。クリップ幅からNSTableViewの列間余白を
     /// 除いた値を保持し、通常のフレーム変更時だけ旧幅として使う。
     private var lastAvailableColumnWidth: CGFloat?
-    /// サイズ・更新日時・場所列について、最後の手動指定幅(初回はdefaultWidth)を保持する。
-    /// 自動圧縮中の現在幅とは分離し、ペイン再拡大時の復元先に使う。
+    private let columnWidthsStore: FileListColumnWidthsStore
+    /// 自動配分中の現在幅と分けて、復元に使う希望幅を保持する。
     private var preferredColumnWidths: [FileListColumn: CGFloat] = [:]
     private var isApplyingColumnWidths = false
     private weak var observedClipView: NSClipView?
     private var pendingVisibleItemsByURL: [URL: FileItem] = [:]
     private var visibleItemsNotificationTask: Task<Void, Never>?
 
-    init(parent: FileListView) {
+    init(parent: FileListView, columnWidthsStore: FileListColumnWidthsStore = .shared) {
       self.parent = parent
+      self.columnWidthsStore = columnWidthsStore
+      if FileBrowserCapability.supports(
+        .listColumnWidthDistribution, for: parent.presentation.viewMode)
+      {
+        preferredColumnWidths = columnWidthsStore.load()
+      }
     }
 
     func item(for url: URL) -> FileItem? {
@@ -1266,13 +1273,12 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       redistributeColumns(toAvailableWidth: clipView.bounds.width)
     }
 
-    /// 現在の列幅へ、前回からの利用可能幅の差分だけを優先順位どおりに配分する。
-    /// 列の表示ON/OFF時は、再構築後の幅合計を旧available相当として再計算することで、
-    /// 追加列が必要とする幅や削除列が空けた幅も同じ規則で処理する。
+    /// 初回と列の再構築時は希望幅を表示幅に収め、ペインのリサイズ時は差分だけを配分する。
     func redistributeColumns(
       toAvailableWidth viewportWidth: CGFloat,
       resetReferenceWidth: Bool = false
     ) {
+      guard !isApplyingColumnWidths else { return }
       guard
         FileBrowserCapability.supports(
           .listColumnWidthDistribution, for: parent.presentation.viewMode),
@@ -1352,15 +1358,18 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       }
     }
 
-    /// .noColumnAutoresizingではユーザーが動かした列だけが通知対象になる。自動配分中の通知は
-    /// ガードで捨て、復元対象列の手動幅だけを次回拡大時の希望幅として記録する。
+    /// 通常リストで手動指定された幅を、次の列構築と再起動に備えて保存する。
     func tableViewColumnDidResize(_ notification: Notification) {
       guard !isApplyingColumnWidths,
+        FileBrowserCapability.supports(
+          .listColumnWidthDistribution, for: parent.presentation.viewMode),
+        let resizedTable = notification.object as? NSTableView,
+        resizedTable === tableView,
         let tableColumn = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
-        let column = FileListColumn(rawValue: tableColumn.identifier.rawValue),
-        [.size, .modifiedAt, .location].contains(column)
+        let column = FileListColumn(rawValue: tableColumn.identifier.rawValue)
       else { return }
       preferredColumnWidths[column] = tableColumn.width
+      columnWidthsStore.save(tableColumn.width, for: column)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -1588,6 +1597,12 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       presentation: FileListPresentation = .standard,
       tableView: NSTableView
     ) {
+      let mode = presentation.viewMode
+      let distributesColumnWidths = FileBrowserCapability.supports(
+        .listColumnWidthDistribution, for: mode)
+      preferredColumnWidths = distributesColumnWidths ? columnWidthsStore.load() : [:]
+      isApplyingColumnWidths = true
+      defer { isApplyingColumnWidths = false }
       let previousWidths = Dictionary(
         uniqueKeysWithValues: tableView.tableColumns.map { ($0.identifier, $0.width) })
       for column in tableView.tableColumns {
@@ -1596,7 +1611,6 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       addColumn(
         .name, presentation: presentation, tableView: tableView,
         previousWidths: previousWidths)
-      let mode = presentation.viewMode
       if FileBrowserCapability.supports(.metadataColumns, for: mode),
         displayOptions.showsKindColumn
       {
@@ -1635,8 +1649,7 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       // 通常リストはペイン幅の差分を純関数で配分する。カラム用ミニリストは従来どおり
       // 単一の名前列を表示幅へ追従させる。
       tableView.columnAutoresizingStyle =
-        FileBrowserCapability.supports(.listColumnWidthDistribution, for: mode)
-        ? .noColumnAutoresizing : .firstColumnOnlyAutoresizingStyle
+        distributesColumnWidths ? .noColumnAutoresizing : .firstColumnOnlyAutoresizingStyle
       tableView.reloadData()
     }
 
@@ -1655,13 +1668,12 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
         FileBrowserCapability.supports(.columnNameChevron, for: presentation.viewMode)
           && column == .name
         ? [.userResizingMask, .autoresizingMask] : [.userResizingMask]
-      if [.size, .modifiedAt, .location].contains(column),
-        preferredColumnWidths[column] == nil
-      {
+      let preferredWidth = preferredColumnWidths[column]
+      if [.size, .modifiedAt, .location].contains(column), preferredWidth == nil {
         preferredColumnWidths[column] = column.defaultWidth
       }
       tableColumn.width =
-        previousWidths[column.identifier] ?? preferredColumnWidths[column] ?? column.defaultWidth
+        preferredWidth ?? previousWidths[column.identifier] ?? column.defaultWidth
       tableView.addTableColumn(tableColumn)
     }
 

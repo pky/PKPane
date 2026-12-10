@@ -264,6 +264,7 @@ final class FileWorkspaceModel {
       FileWorkspaceTab(
         id: tabState.id,
         browser: browserFactory.makeBrowser(for: tabState.location),
+        sortState: FileListSortState(order: tabState.sortOrder, ascending: tabState.sortAscending),
         viewMode: tabState.viewMode)
     }
     precondition(!restoredTabs.isEmpty)
@@ -651,12 +652,12 @@ final class FileWorkspaceModel {
     syncNavigationToken = nil
   }
 
-  func setShowsHiddenFiles(_ showsHiddenFiles: Bool) {
+  func setShowsHiddenFiles(_ showsHiddenFiles: Bool, reloadVisibleTabs: Bool = true) {
     let visibleTabIDs = Set(visiblePanes.compactMap { paneLayout.tabID(for: $0) })
     for tab in tabs {
       tab.browser.setShowsHiddenFiles(
         showsHiddenFiles,
-        reload: visibleTabIDs.contains(tab.id))
+        reload: reloadVisibleTabs && visibleTabIDs.contains(tab.id))
     }
   }
 
@@ -939,7 +940,10 @@ final class FileWorkspaceModel {
   }
 
   func setSortOrder(_ order: FileItemSortOrder) {
-    activeTab.setSortOrder(order)
+    let tab = activeTab
+    guard tab.sortOrder != order else { return }
+    tab.setSortOrder(order)
+    onStateChange?()
   }
 
   func setViewMode(_ viewMode: FileBrowserViewMode) {
@@ -949,12 +953,14 @@ final class FileWorkspaceModel {
 
   func toggleSortDirection() {
     activeTab.toggleSortDirection()
+    onStateChange?()
   }
 
   func applySortRequest(_ requestedOrder: FileItemSortOrder, in pane: FolderPaneID) {
     guard let tab = tab(for: pane) else { return }
     activatePane(pane)
     tab.applySortRequest(requestedOrder)
+    onStateChange?()
   }
 
   func replaceActiveBrowser(with browser: FileBrowserSession) {
@@ -1076,7 +1082,9 @@ final class FileWorkspaceModel {
       return WorkspaceTabState(
         id: tab.id,
         location: try restorableBrowser.makeWorkspaceLocationState(bookmarkCodec: bookmarkCodec),
-        viewMode: tab.viewMode)
+        viewMode: tab.viewMode,
+        sortOrder: tab.sortOrder,
+        sortAscending: tab.sortAscending)
     }
     return WorkspaceState(
       tabs: tabStates,
@@ -1097,6 +1105,7 @@ final class FileWorkspaceModel {
       return
     }
     let previousBrowser = tab.browser
+    browser.setShowsHiddenFiles(previousBrowser.showsHiddenFiles, reload: false)
     tab.browser = browser
     browser.setSearchSortOrder(tab.sortOrder, ascending: tab.sortAscending)
     remoteLocationStateByTabID[tabID] = nil
