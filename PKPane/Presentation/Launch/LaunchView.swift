@@ -504,11 +504,18 @@ struct LaunchView: View {
         ForEach(FileItemSortOrder.allCases) { Text($0.displayName).tag($0) }
       }
       .pickerStyle(.inline)
-      Button(
-        providerBrowser?.workspace.activeTab.sortAscending == true ? "降順にする" : "昇順にする"
+      Picker(
+        "並べ替えの順序",
+        selection: Binding(
+          get: { providerBrowser?.workspace.activeTab.sortAscending ?? true },
+          set: { ascending in
+            providerBrowser?.workspace.setSortAscending(ascending)
+          })
       ) {
-        providerBrowser?.workspace.toggleSortDirection()
+        Text("昇順").tag(true)
+        Text("降順").tag(false)
       }
+      .pickerStyle(.inline)
       Divider()
       Button("表示オプション...") {
         providerBrowserCommand = FileBrowserCommand(action: .showDisplayOptions)
@@ -2444,8 +2451,8 @@ struct LaunchView: View {
       providerBrowserCommand = FileBrowserCommand(action: action)
     case .setSortOrder(let order):
       providerBrowser?.workspace.setSortOrder(order)
-    case .toggleSortDirection:
-      providerBrowser?.workspace.toggleSortDirection()
+    case .setSortAscending(let ascending):
+      providerBrowser?.workspace.setSortAscending(ascending)
     case .toggleCurrentFavorite:
       toggleProviderBrowserCurrentFavorite()
     case .toggleSelectedFolderFavorites:

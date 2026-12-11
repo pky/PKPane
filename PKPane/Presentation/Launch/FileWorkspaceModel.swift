@@ -959,10 +959,14 @@ final class FileWorkspaceModel {
     onStateChange?()
   }
 
-  func toggleSortDirection() {
+  func setSortAscending(_ ascending: Bool) {
     let current = activeTab.sortState
-    applySortStateToAllTabs(
-      FileListSortState(order: current.order, ascending: !current.ascending))
+    guard current.ascending != ascending else { return }
+    applySortStateToAllTabs(FileListSortState(order: current.order, ascending: ascending))
+  }
+
+  func toggleSortDirection() {
+    setSortAscending(!activeTab.sortAscending)
   }
 
   func applySortRequest(_ requestedOrder: FileItemSortOrder, in pane: FolderPaneID) {

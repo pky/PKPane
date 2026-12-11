@@ -278,7 +278,7 @@ struct FileBrowserCommand: Identifiable {
     case refresh
     case setBrowserViewMode(FileBrowserViewMode)
     case setSortOrder(FileItemSortOrder)
-    case toggleSortDirection
+    case setSortAscending(Bool)
     case showDisplayOptions
     case increaseIconSize
     case decreaseIconSize
@@ -532,8 +532,8 @@ struct ProviderBrowserView: View {
         applyBrowserViewMode(mode)
       case .setSortOrder(let order):
         workspace.setSortOrder(order)
-      case .toggleSortDirection:
-        workspace.toggleSortDirection()
+      case .setSortAscending(let ascending):
+        workspace.setSortAscending(ascending)
       case .showDisplayOptions:
         isPresentingDisplayOptions = true
       case .increaseIconSize:
@@ -653,10 +653,7 @@ struct ProviderBrowserView: View {
           set: { workspace.setSortOrder($0) }),
         sortAscending: Binding(
           get: { workspace.activeTab.sortAscending },
-          set: { ascending in
-            guard ascending != workspace.activeTab.sortAscending else { return }
-            workspace.toggleSortDirection()
-          }),
+          set: { workspace.setSortAscending($0) }),
         showsHiddenFiles: $displayOptions.showsHiddenFiles
       )
     }
