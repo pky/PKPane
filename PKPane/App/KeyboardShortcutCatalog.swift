@@ -177,8 +177,8 @@ extension AppMenuItem {
       .edit
     case .toggleSecondaryPane, .toggleSyncBrowsing, .toggleDetailsInspector, .showIconView,
       .showListView, .showColumnView, .increaseIconSize, .decreaseIconSize, .sortByName,
-      .sortByKind, .sortBySize, .sortByModifiedAt, .toggleSortDirection, .toggleHiddenFiles,
-      .showDisplayOptions:
+      .sortByKind, .sortBySize, .sortByModifiedAt, .sortAscending, .sortDescending,
+      .toggleHiddenFiles, .showDisplayOptions:
       .view
     case .goBack, .goForward, .openParent, .goToLocation, .refresh, .showOriginal, .openInTerminal,
       .compareFolders, .executeFolderSync, .revealSearchResult:
@@ -228,7 +228,7 @@ extension AppMenuItem {
       .closeConnection, .copyPath, .copyFileName, .renameSelectedItem,
       .batchRenameSelectedItems, .copyToOppositePane, .moveToOppositePane,
       .chooseCopyDestination, .chooseMoveDestination, .sortByName, .sortByKind, .sortBySize,
-      .sortByModifiedAt, .toggleSortDirection, .retryLastTransfer, .revealInFinder,
+      .sortByModifiedAt, .sortAscending, .sortDescending, .retryLastTransfer, .revealInFinder,
       .openInTerminal, .compareFolders, .executeFolderSync,
       .revealSearchResult:
       nil

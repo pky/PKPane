@@ -306,13 +306,12 @@ struct MenuInventoryTests {
         sortAscending: false)
     ) { _ in }
 
-    for item in [AppMenuItem.toggleCurrentFavorite, .toggleSortDirection] {
+    for item in [AppMenuItem.toggleCurrentFavorite] {
       let quickOpenItem = try #require(
         model.quickOpenCommandItems.first { $0.id == item.rawValue })
       #expect(quickOpenItem.title == model.menuTitle(for: item))
     }
     #expect(model.menuTitle(for: .toggleCurrentFavorite) == "お気に入りから削除")
-    #expect(model.menuTitle(for: .toggleSortDirection) == "昇順にする")
   }
 
   @Test("同期ブラウズのメニューラベルを維持する")

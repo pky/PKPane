@@ -51,7 +51,8 @@ enum AppMenuItem: String, CaseIterable, Hashable {
   case sortByKind
   case sortBySize
   case sortByModifiedAt
-  case toggleSortDirection
+  case sortAscending
+  case sortDescending
   case toggleHiddenFiles
   case showDisplayOptions
   case goBack
@@ -116,7 +117,8 @@ enum AppMenuItem: String, CaseIterable, Hashable {
     case .sortByKind: .setSortOrder(.kind)
     case .sortBySize: .setSortOrder(.size)
     case .sortByModifiedAt: .setSortOrder(.modifiedAt)
-    case .toggleSortDirection: .toggleSortDirection
+    case .sortAscending: .setSortAscending(true)
+    case .sortDescending: .setSortAscending(false)
     case .toggleHiddenFiles: .toggleHiddenFiles
     case .showDisplayOptions: .showDisplayOptions
     case .goBack: .goBack
@@ -196,7 +198,8 @@ enum AppMenuItem: String, CaseIterable, Hashable {
       case .sortByKind: "種類"
       case .sortBySize: "サイズ"
       case .sortByModifiedAt: "更新日時"
-      case .toggleSortDirection: context.sortAscending ? "降順にする" : "昇順にする"
+      case .sortAscending: "昇順"
+      case .sortDescending: "降順"
       case .toggleHiddenFiles: "隠しファイルを表示"
       case .showDisplayOptions: "表示オプション"
       case .goBack: "戻る"
@@ -540,8 +543,8 @@ final class AppMenuModel {
     case .openParent:
       return context.canOpenParent
     case .showIconView, .showListView, .showColumnView, .sortByName, .sortByKind, .sortBySize,
-      .sortByModifiedAt, .toggleSortDirection, .toggleHiddenFiles, .showDisplayOptions,
-      .goToLocation, .refresh, .increaseIconSize, .decreaseIconSize:
+      .sortByModifiedAt, .sortAscending, .sortDescending, .toggleHiddenFiles,
+      .showDisplayOptions, .goToLocation, .refresh, .increaseIconSize, .decreaseIconSize:
       return true
     case .duplicateSelectedItem:
       return context.selectedItemCount > 0 && context.canDuplicate

@@ -211,10 +211,18 @@ struct AppMenuCommands: Commands {
         }
         .disabled(!model.isEnabled(.sortByModifiedAt))
         Divider()
-        Button(model.menuTitle(for: .toggleSortDirection)) {
-          model.perform(.toggleSortDirection)
+        Button {
+          model.perform(.sortAscending)
+        } label: {
+          sortDirectionMenuLabel(model.menuTitle(for: .sortAscending), ascending: true)
         }
-        .disabled(!model.isEnabled(.toggleSortDirection))
+        .disabled(!model.isEnabled(.sortAscending))
+        Button {
+          model.perform(.sortDescending)
+        } label: {
+          sortDirectionMenuLabel(model.menuTitle(for: .sortDescending), ascending: false)
+        }
+        .disabled(!model.isEnabled(.sortDescending))
       }
       Divider()
       Button(model.menuTitle(for: .toggleHiddenFiles)) { model.perform(.toggleHiddenFiles) }
@@ -342,6 +350,15 @@ struct AppMenuCommands: Commands {
   @ViewBuilder
   private func sortMenuLabel(_ title: String, order: FileItemSortOrder) -> some View {
     if model.sortOrder == order {
+      Label(title, systemImage: "checkmark")
+    } else {
+      Text(title)
+    }
+  }
+
+  @ViewBuilder
+  private func sortDirectionMenuLabel(_ title: String, ascending: Bool) -> some View {
+    if model.sortAscending == ascending {
       Label(title, systemImage: "checkmark")
     } else {
       Text(title)

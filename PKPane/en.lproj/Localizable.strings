@@ -72,6 +72,7 @@
 "アイコン" = "Icons";
 "リスト" = "List";
 "並べ替え" = "Sort";
+"並べ替えの順序" = "Sort Direction";
 "検索範囲" = "Search Scope";
 "表示中" = "Current Folder";
 "現在位置以下" = "This Folder and Subfolders";
