@@ -368,7 +368,8 @@ struct LaunchView: View {
           .help("接続を閉じる")
       }
     }
-    // ラベル付き表示ではボタンが1個ずつ別の丸になるため、関連する操作を ControlGroup で1つの囲みにまとめる
+    // 既定の ControlGroup はボタンごとに別のツールバー項目（別の丸）になるため、
+    // .navigation で1グループを1項目にして1つの囲みで描かせる
     ToolbarItem {
       ControlGroup {
         Button("戻る", systemImage: "chevron.backward") {
@@ -384,31 +385,27 @@ struct LaunchView: View {
         }
         .disabled(providerBrowser?.workspace.activeTab.browser.isRecentFilesActive == true)
         .help("親フォルダへ")
-      } label: {
-        Label("移動", systemImage: "chevron.backward")
       }
+      .controlGroupStyle(.navigation)
     }
     ToolbarItem {
       ControlGroup {
         viewMenu
         actionMenu
-      } label: {
-        Label("表示", systemImage: "eye")
       }
+      .controlGroupStyle(.navigation)
     }
     ToolbarItem {
       ControlGroup {
         quickLookAndOppositePaneButtons
-      } label: {
-        Label("ファイル", systemImage: "doc")
       }
+      .controlGroupStyle(.navigation)
     }
     ToolbarItem {
       ControlGroup {
         deleteAndRefreshButtons
-      } label: {
-        Label("編集", systemImage: "trash")
       }
+      .controlGroupStyle(.navigation)
     }
     if let providerBrowser {
       @Bindable var browser = providerBrowser
@@ -416,9 +413,8 @@ struct LaunchView: View {
         ControlGroup {
           paneToggleButton
           DetailsDisplayToolbarToggle(mode: $browser.detailsDisplayMode)
-        } label: {
-          Label("ペイン", systemImage: "rectangle.split.2x1")
         }
+        .controlGroupStyle(.navigation)
       }
     }
   }
