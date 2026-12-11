@@ -86,7 +86,10 @@ final class FileWorkspaceTab: Identifiable {
   }
 
   func applySortRequest(_ requestedOrder: FileItemSortOrder) {
-    let nextState = sortState.applying(requestedOrder: requestedOrder)
+    applySortState(sortState.applying(requestedOrder: requestedOrder))
+  }
+
+  func applySortState(_ nextState: FileListSortState) {
     guard nextState != sortState else { return }
     sortState = nextState
     browser.setSearchSortOrder(sortState.order, ascending: sortState.ascending)
@@ -304,6 +307,11 @@ final class FileWorkspaceModel {
       let pane = paneLayout.paneDisplaying(tabID: activeTabID)
     {
       paneLayout.activate(pane)
+    }
+    // タブごとに保存されていた以前の状態も、操作対象タブの並べ替えへそろえる。
+    let sharedSortState = activeTab.sortState
+    for tab in tabs {
+      tab.applySortState(sharedSortState)
     }
     restoreInterruptedTransfers()
     recordPaneDiagnostic("保存状態から復元完了")
@@ -939,11 +947,11 @@ final class FileWorkspaceModel {
     }
   }
 
+  /// 並べ替えはアプリ全体で1つにし、どのペインやタブで変えても全タブへ同じ状態を渡す。
   func setSortOrder(_ order: FileItemSortOrder) {
-    let tab = activeTab
-    guard tab.sortOrder != order else { return }
-    tab.setSortOrder(order)
-    onStateChange?()
+    let current = activeTab.sortState
+    guard current.order != order else { return }
+    applySortStateToAllTabs(FileListSortState(order: order, ascending: current.ascending))
   }
 
   func setViewMode(_ viewMode: FileBrowserViewMode) {
@@ -952,14 +960,21 @@ final class FileWorkspaceModel {
   }
 
   func toggleSortDirection() {
-    activeTab.toggleSortDirection()
-    onStateChange?()
+    let current = activeTab.sortState
+    applySortStateToAllTabs(
+      FileListSortState(order: current.order, ascending: !current.ascending))
   }
 
   func applySortRequest(_ requestedOrder: FileItemSortOrder, in pane: FolderPaneID) {
     guard let tab = tab(for: pane) else { return }
     activatePane(pane)
-    tab.applySortRequest(requestedOrder)
+    applySortStateToAllTabs(tab.sortState.applying(requestedOrder: requestedOrder))
+  }
+
+  private func applySortStateToAllTabs(_ sortState: FileListSortState) {
+    for tab in tabs {
+      tab.applySortState(sortState)
+    }
     onStateChange?()
   }
 

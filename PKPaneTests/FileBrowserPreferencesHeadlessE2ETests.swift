@@ -73,8 +73,45 @@ struct FileBrowserPreferencesHeadlessE2ETests {
     #expect(restoredTab.sortOrder == .size)
     #expect(!restoredTab.sortAscending)
     let otherTab = try #require(restored.tabs.first { $0.id != tabID })
-    #expect(otherTab.sortOrder == .name)
-    #expect(otherTab.sortAscending)
+    #expect(otherTab.sortOrder == .size)
+    #expect(!otherTab.sortAscending)
+  }
+
+  @Test("タブごとに別の並べ替えで保存された状態は、復元時に操作対象タブの並べ替えへそろう")
+  @MainActor
+  func restoringPerTabSortStatesUnifiesToActiveTab() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appending(path: "test-sort-restore.\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let codec = SystemFolderBookmarkCodec()
+    let queue = TransferQueue.isolatedForTesting()
+    let provider = LocalFileProvider()
+    let workspace = FileWorkspaceModel(
+      initialBrowser: FileBrowserSession(
+        provider: provider,
+        initialLocation: FileLocation(directoryURL: directory, providerID: provider.id),
+        transferQueue: queue,
+        startsBrowsing: false))
+    let secondary = try #require(workspace.tab(for: .secondary))
+    // 共通化より前の版が保存した、ペインごとに異なる並べ替えを再現する。
+    secondary.applySortRequest(.size)
+    workspace.activatePane(.secondary)
+    let store = JSONWorkspaceStateStore(url: directory.appending(path: "workspace.json"))
+    let persistence = WorkspacePersistenceController(store: store, bookmarkCodec: codec)
+    persistence.saveNow(workspace)
+    let state = try #require(try store.load())
+    #expect(Set(state.tabs.map(\.sortOrder)) == [.name, .size])
+
+    let restored = FileWorkspaceModel(
+      restoring: state,
+      browserFactory: WorkspaceBrowserFactory(
+        bookmarkCodec: codec, homeDirectory: directory, transferQueue: queue))
+
+    #expect(restored.activePane == .secondary)
+    for tab in restored.tabs {
+      #expect(tab.sortState == FileListSortState(order: .size, ascending: false))
+    }
   }
 
   @MainActor
