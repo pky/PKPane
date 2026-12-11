@@ -1980,7 +1980,7 @@ struct ProviderBrowserView: View {
     // 4. コピー系
     menuItems.append(contentsOf: [
       FileContextMenuItem(
-        title: "コピー\(contextMenuTargetSuffix(for: targets))", systemImage: "doc.on.doc"
+        title: "コピー", systemImage: "doc.on.doc"
       ) {
         activate(pane, browser: browser)
         workspace.copySelectedItems()
@@ -2023,7 +2023,7 @@ struct ProviderBrowserView: View {
     return menuItems
   }
 
-  /// 「コピー "名前"」「圧縮 "名前"」等、対象名を埋め込む接尾辞。単一選択は
+  /// 「ZIPに圧縮 "名前"」等、対象名を埋め込む接尾辞。単一選択は
   /// ` "名前"`(長い名前は中央省略)、複数選択(2件以上)は`(N項目)`。
   private func contextMenuTargetSuffix(for targets: [FileItem]) -> String {
     if targets.count > 1 {

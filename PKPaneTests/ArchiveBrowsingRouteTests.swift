@@ -74,7 +74,7 @@ struct ArchiveBrowsingRouteTests {
       archiveView.backgroundContextMenuItems(browser: archiveBrowser, pane: .primary)
         .first { $0.title == "新規フォルダ" }?.isEnabled == false)
 
-    let copyItem = try #require(archiveMenu.first { $0.title.hasPrefix("コピー ") })
+    let copyItem = try #require(archiveMenu.first { $0.title == "コピー" })
     copyItem.action()
     let destinationBrowser = try #require(workspace.tab(for: .secondary)?.browser)
     destinationBrowser.loadIfNeeded()
