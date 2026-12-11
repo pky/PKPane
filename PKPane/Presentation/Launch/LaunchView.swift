@@ -922,7 +922,9 @@ struct LaunchView: View {
     .accessibilityIdentifier("sidebar-favorite-registration-drop-area")
     .help("フォルダをドロップして、よく使う項目に登録します")
     .dropDestination(for: URL.self) { urls, _ in
-      registerDroppedFavorites(urls)
+      // 登録で行が増えるとこの領域が下へずれ、isTargeted(false) が届かないことがある。
+      isFavoriteRegistrationTargeted = false
+      return registerDroppedFavorites(urls)
     } isTargeted: { targeted in
       isFavoriteRegistrationTargeted = targeted
     }
