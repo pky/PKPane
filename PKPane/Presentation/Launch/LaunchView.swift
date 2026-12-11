@@ -368,93 +368,126 @@ struct LaunchView: View {
           .help("接続を閉じる")
       }
     }
-    ToolbarItemGroup {
-      Button("戻る", systemImage: "chevron.backward") {
-        providerBrowserCommand = FileBrowserCommand(action: .goBack)
-      }
-      .help("戻る")
-      Button("進む", systemImage: "chevron.forward") {
-        providerBrowserCommand = FileBrowserCommand(action: .goForward)
-      }
-      .help("進む")
-      Button("親フォルダ", systemImage: "chevron.up") {
-        providerBrowserCommand = FileBrowserCommand(action: .openParent)
-      }
-      .disabled(providerBrowser?.workspace.activeTab.browser.isRecentFilesActive == true)
-      .help("親フォルダへ")
-    }
-    ToolbarItemGroup {
-      viewMenu
-      actionMenu
-    }
-    ToolbarItemGroup {
-      Button("Quick Look", systemImage: "eye") {
-        providerBrowserCommand = FileBrowserCommand(action: .previewSelectedItem)
-      }
-      .help("Quick Look")
-      if providerBrowser?.showsSecondaryPane ?? false {
-        Button("反対側へコピー", systemImage: "arrow.right.doc.on.clipboard") {
-          providerBrowserCommand = FileBrowserCommand(action: .copyToOppositePane)
+    // ラベル付き表示ではボタンが1個ずつ別の丸になるため、関連する操作を ControlGroup で1つの囲みにまとめる
+    ToolbarItem {
+      ControlGroup {
+        Button("戻る", systemImage: "chevron.backward") {
+          providerBrowserCommand = FileBrowserCommand(action: .goBack)
         }
-        .disabled(!(providerBrowser?.workspace.canCopySelectedItemsToOppositePane ?? false))
-        .help("反対側のペインへコピー")
-        Button("反対側へ移動", systemImage: "arrow.right.square") {
-          providerBrowserCommand = FileBrowserCommand(action: .moveToOppositePane)
+        .help("戻る")
+        Button("進む", systemImage: "chevron.forward") {
+          providerBrowserCommand = FileBrowserCommand(action: .goForward)
         }
-        .disabled(!(providerBrowser?.workspace.canMoveSelectedItemsToOppositePane ?? false))
-        .help("反対側のペインへ移動")
-      }
-    }
-    ToolbarItemGroup {
-      let activeBrowser = providerBrowser?.workspace.activeTab.browser
-      let selectedItemCount = providerBrowser?.workspace.activeTab.selectedItemURLs.count ?? 0
-      let canDeleteSelectedItem =
-        activeBrowser?.executableCapabilities
-        .intersection([.trash, .deletePermanently])
-        .isEmpty == false
-      let deleteTitle =
-        if activeBrowser?.executableCapabilities.contains(.trash) == true {
-          "ゴミ箱へ移動"
-        } else if activeBrowser?.executableCapabilities.contains(.deletePermanently) == true {
-          "完全に削除…"
-        } else {
-          "削除"
+        .help("進む")
+        Button("親フォルダ", systemImage: "chevron.up") {
+          providerBrowserCommand = FileBrowserCommand(action: .openParent)
         }
-      Button(
-        deleteTitle,
-        systemImage: "trash", role: .destructive
-      ) {
-        providerBrowserCommand = FileBrowserCommand(action: .deleteSelectedItem)
+        .disabled(providerBrowser?.workspace.activeTab.browser.isRecentFilesActive == true)
+        .help("親フォルダへ")
+      } label: {
+        Label("移動", systemImage: "chevron.backward")
       }
-      .disabled(selectedItemCount != 1 || !canDeleteSelectedItem)
-      .help(
-        activeBrowser?.executableCapabilities.contains(.deletePermanently) == true
-          && activeBrowser?.executableCapabilities.contains(.trash) != true
-          ? "完全に削除すると元に戻せません" : deleteTitle)
-      Button("更新", systemImage: "arrow.clockwise") {
-        providerBrowserCommand = FileBrowserCommand(action: .refresh)
-      }
-      .help("更新")
     }
     ToolbarItem {
-      let showsSecondaryPane = providerBrowser?.showsSecondaryPane ?? false
-      Button(
-        showsSecondaryPane ? "1ペイン" : "2ペイン",
-        systemImage: showsSecondaryPane ? "rectangle" : "rectangle.split.2x1"
-      ) {
-        guard let workspace = providerBrowser?.workspace else { return }
-        workspace.setShowsSecondaryPane(
-          !workspace.showsSecondaryPane,
-          source: "ツールバー \(PaneInputDiagnostic.currentEvent)")
+      ControlGroup {
+        viewMenu
+        actionMenu
+      } label: {
+        Label("表示", systemImage: "eye")
       }
-      .help(showsSecondaryPane ? "1ペイン表示へ切り替える" : "左右2ペイン表示へ切り替える")
+    }
+    ToolbarItem {
+      ControlGroup {
+        quickLookAndOppositePaneButtons
+      } label: {
+        Label("ファイル", systemImage: "doc")
+      }
+    }
+    ToolbarItem {
+      ControlGroup {
+        deleteAndRefreshButtons
+      } label: {
+        Label("編集", systemImage: "trash")
+      }
     }
     if let providerBrowser {
       @Bindable var browser = providerBrowser
       ToolbarItem {
-        DetailsDisplayToolbarToggle(mode: $browser.detailsDisplayMode)
+        ControlGroup {
+          paneToggleButton
+          DetailsDisplayToolbarToggle(mode: $browser.detailsDisplayMode)
+        } label: {
+          Label("ペイン", systemImage: "rectangle.split.2x1")
+        }
       }
     }
+  }
+
+  @ViewBuilder
+  private var quickLookAndOppositePaneButtons: some View {
+    Button("Quick Look", systemImage: "eye") {
+      providerBrowserCommand = FileBrowserCommand(action: .previewSelectedItem)
+    }
+    .help("Quick Look")
+    if providerBrowser?.showsSecondaryPane ?? false {
+      Button("反対側へコピー", systemImage: "arrow.right.doc.on.clipboard") {
+        providerBrowserCommand = FileBrowserCommand(action: .copyToOppositePane)
+      }
+      .disabled(!(providerBrowser?.workspace.canCopySelectedItemsToOppositePane ?? false))
+      .help("反対側のペインへコピー")
+      Button("反対側へ移動", systemImage: "arrow.right.square") {
+        providerBrowserCommand = FileBrowserCommand(action: .moveToOppositePane)
+      }
+      .disabled(!(providerBrowser?.workspace.canMoveSelectedItemsToOppositePane ?? false))
+      .help("反対側のペインへ移動")
+    }
+  }
+
+  @ViewBuilder
+  private var deleteAndRefreshButtons: some View {
+    let activeBrowser = providerBrowser?.workspace.activeTab.browser
+    let selectedItemCount = providerBrowser?.workspace.activeTab.selectedItemURLs.count ?? 0
+    let canDeleteSelectedItem =
+      activeBrowser?.executableCapabilities
+      .intersection([.trash, .deletePermanently])
+      .isEmpty == false
+    let deleteTitle =
+      if activeBrowser?.executableCapabilities.contains(.trash) == true {
+        "ゴミ箱へ移動"
+      } else if activeBrowser?.executableCapabilities.contains(.deletePermanently) == true {
+        "完全に削除…"
+      } else {
+        "削除"
+      }
+    Button(
+      deleteTitle,
+      systemImage: "trash", role: .destructive
+    ) {
+      providerBrowserCommand = FileBrowserCommand(action: .deleteSelectedItem)
+    }
+    .disabled(selectedItemCount != 1 || !canDeleteSelectedItem)
+    .help(
+      activeBrowser?.executableCapabilities.contains(.deletePermanently) == true
+        && activeBrowser?.executableCapabilities.contains(.trash) != true
+        ? "完全に削除すると元に戻せません" : deleteTitle)
+    Button("更新", systemImage: "arrow.clockwise") {
+      providerBrowserCommand = FileBrowserCommand(action: .refresh)
+    }
+    .help("更新")
+  }
+
+  private var paneToggleButton: some View {
+    let showsSecondaryPane = providerBrowser?.showsSecondaryPane ?? false
+    return Button(
+      showsSecondaryPane ? "1ペイン" : "2ペイン",
+      systemImage: showsSecondaryPane ? "rectangle" : "rectangle.split.2x1"
+    ) {
+      guard let workspace = providerBrowser?.workspace else { return }
+      workspace.setShowsSecondaryPane(
+        !workspace.showsSecondaryPane,
+        source: "ツールバー \(PaneInputDiagnostic.currentEvent)")
+    }
+    .help(showsSecondaryPane ? "1ペイン表示へ切り替える" : "左右2ペイン表示へ切り替える")
   }
 
   private var providerBrowserViewModeBinding: Binding<FileBrowserViewMode> {
