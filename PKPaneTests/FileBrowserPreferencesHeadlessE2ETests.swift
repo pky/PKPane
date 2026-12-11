@@ -73,8 +73,8 @@ struct FileBrowserPreferencesHeadlessE2ETests {
     #expect(restoredTab.sortOrder == .size)
     #expect(!restoredTab.sortAscending)
     let otherTab = try #require(restored.tabs.first { $0.id != tabID })
-    #expect(otherTab.sortOrder == .name)
-    #expect(otherTab.sortAscending)
+    #expect(otherTab.sortOrder == .size)
+    #expect(!otherTab.sortAscending)
   }
 
   @MainActor

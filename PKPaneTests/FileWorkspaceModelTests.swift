@@ -65,8 +65,8 @@ struct FileWorkspaceModelTests {
     #expect(workspace.tab(for: .secondary)?.browser.currentLocation.providerID == provider.id)
   }
 
-  @Test("ソート状態はペインごとに独立し既定値は名前の昇順になる")
-  func storesSortStateIndependentlyForEachPane() throws {
+  @Test("ソート状態は全ペインで共通になり既定値は名前の昇順になる")
+  func sharesSortStateAcrossPanes() throws {
     let workspace = FileWorkspaceModel(initialBrowser: browser())
     let primary = try #require(workspace.tab(for: .primary))
     let secondary = try #require(workspace.tab(for: .secondary))
@@ -78,11 +78,11 @@ struct FileWorkspaceModelTests {
     workspace.toggleSortDirection()
 
     #expect(primary.sortState == FileListSortState(order: .size, ascending: false))
-    #expect(secondary.sortState == FileListSortState(order: .name, ascending: true))
+    #expect(secondary.sortState == FileListSortState(order: .size, ascending: false))
   }
 
-  @Test("列ヘッダのソート要求は対象ペインだけを変更して操作対象にする")
-  func headerSortRequestOnlyChangesItsPane() throws {
+  @Test("列ヘッダのソート要求は対象ペインを操作対象にして全ペインへ適用する")
+  func headerSortRequestAppliesToAllPanes() throws {
     let workspace = FileWorkspaceModel(initialBrowser: browser())
     let primary = try #require(workspace.tab(for: .primary))
     let secondary = try #require(workspace.tab(for: .secondary))
@@ -90,23 +90,37 @@ struct FileWorkspaceModelTests {
     workspace.applySortRequest(.modifiedAt, in: .secondary)
 
     #expect(workspace.activePane == .secondary)
-    #expect(primary.sortState == FileListSortState(order: .name, ascending: true))
+    #expect(primary.sortState == FileListSortState(order: .modifiedAt, ascending: false))
     #expect(secondary.sortState == FileListSortState(order: .modifiedAt, ascending: false))
   }
 
-  @Test("操作対象ペインを切り替えても各ペインのソート状態を維持する")
+  @Test("名前の列ヘッダを押すたびに全ペインの昇順と降順が入れ替わる")
+  func nameHeaderTogglesDirectionForAllPanes() throws {
+    let workspace = FileWorkspaceModel(initialBrowser: browser())
+    let primary = try #require(workspace.tab(for: .primary))
+    let secondary = try #require(workspace.tab(for: .secondary))
+
+    workspace.applySortRequest(.name, in: .primary)
+    #expect(primary.sortState == FileListSortState(order: .name, ascending: false))
+    #expect(secondary.sortState == FileListSortState(order: .name, ascending: false))
+
+    workspace.applySortRequest(.name, in: .secondary)
+    #expect(primary.sortState == FileListSortState(order: .name, ascending: true))
+    #expect(secondary.sortState == FileListSortState(order: .name, ascending: true))
+  }
+
+  @Test("操作対象ペインを切り替えても共通のソート状態を維持する")
   func preservesSortStateWhenSwitchingActivePane() throws {
     let workspace = FileWorkspaceModel(initialBrowser: browser())
     let primary = try #require(workspace.tab(for: .primary))
     let secondary = try #require(workspace.tab(for: .secondary))
-    primary.applySortRequest(.kind)
-    secondary.applySortRequest(.size)
+    workspace.applySortRequest(.kind, in: .primary)
 
     workspace.activatePane(.secondary)
     workspace.activatePane(.primary)
 
     #expect(primary.sortState == FileListSortState(order: .kind, ascending: true))
-    #expect(secondary.sortState == FileListSortState(order: .size, ascending: false))
+    #expect(secondary.sortState == FileListSortState(order: .kind, ascending: true))
   }
 
   @Test("操作対象ペインのブラウザを差し替えてもソート状態を維持する")
@@ -123,11 +137,11 @@ struct FileWorkspaceModelTests {
     #expect(secondary.sortState == FileListSortState(order: .size, ascending: false))
     #expect(
       workspace.tab(for: .primary)?.sortState
-        == FileListSortState(order: .name, ascending: true))
+        == FileListSortState(order: .size, ascending: false))
   }
 
-  @Test("メニュー相当のソート操作は操作対象ペインだけを変更する")
-  func activePaneSortCommandsOnlyChangeActivePane() throws {
+  @Test("メニュー相当のソート操作は全ペインへ適用する")
+  func activePaneSortCommandsApplyToAllPanes() throws {
     let workspace = FileWorkspaceModel(initialBrowser: browser())
     let primary = try #require(workspace.tab(for: .primary))
     let secondary = try #require(workspace.tab(for: .secondary))
@@ -136,12 +150,12 @@ struct FileWorkspaceModelTests {
     workspace.setSortOrder(.modifiedAt)
     workspace.toggleSortDirection()
 
-    #expect(primary.sortState == FileListSortState(order: .name, ascending: true))
+    #expect(primary.sortState == FileListSortState(order: .modifiedAt, ascending: false))
     #expect(secondary.sortState == FileListSortState(order: .modifiedAt, ascending: false))
   }
 
-  @Test("片方のソート変更で反対側の表示配列を再計算しない")
-  func sortChangeKeepsOppositePaneDisplayCache() throws {
+  @Test("ソート変更で両ペインの表示配列を1回ずつ再計算する")
+  func sortChangeRecomputesBothPanesOnce() throws {
     let workspace = FileWorkspaceModel(initialBrowser: browser())
     let primary = try #require(workspace.tab(for: .primary))
     let secondary = try #require(workspace.tab(for: .secondary))
@@ -164,7 +178,7 @@ struct FileWorkspaceModelTests {
       includesHiddenItems: false)
 
     #expect(primary.browser.displayItemsComputationCount == primaryCount + 1)
-    #expect(secondary.browser.displayItemsComputationCount == secondaryCount)
+    #expect(secondary.browser.displayItemsComputationCount == secondaryCount + 1)
   }
 
   @Test("隠しファイル表示の切替で非表示タブを再読み込みしない")
