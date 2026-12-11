@@ -1975,7 +1975,7 @@ final class PKPaneUITests: XCTestCase {
     let sourceRow = primaryList.staticTexts["report.txt"]
     XCTAssertTrue(sourceRow.waitForExistence(timeout: 3))
     sourceRow.rightClick()
-    hittableMenuItem(in: app, title: "コピー \"report.txt\"").click()
+    hittableMenuItem(in: app, title: "コピー").click()
 
     activatePaneByClickingList(secondaryList)
     XCTAssertTrue(waitForLabel(of: secondaryPane, toBecome: "右ペイン、操作対象"))
