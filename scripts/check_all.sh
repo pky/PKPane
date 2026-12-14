@@ -285,7 +285,8 @@ elif [[ "$check_mode" == "--build-only" || "$check_mode" == "--e2e-desktop-test"
       echo "e2e doctor の診断結果を確認してください。" >&2
       exit 1
     fi
-    npx --no-install e2e run
+    # 2つ目以降の引数は e2e run にそのまま渡し、リグレッションで回すケースをタグやファイルで絞れるようにする。
+    npx --no-install e2e run "${@:2}"
   fi
 elif [[ "$check_mode" == "--test" || "$check_mode" == "--only-testing" || "$check_mode" == "--sandbox-sidebar-test" ]]; then
   unit_test_entitlements_path="$adhoc_entitlements_path"
