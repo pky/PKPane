@@ -46,9 +46,24 @@ export const test = desktopTest.extend<{ workspace: string }>({
     try {
       await use(workspace);
     } finally {
-      // 終了を待ってから消し、遅延保存でJSONが再作成されるのを防ぐ。
-      await desktop.closeApp();
-      removeFixtureEntry(workspaceStatePath, 'file');
+      const cleanupErrors: unknown[] = [];
+      // 終了を先に試し、終了に失敗しても保存済みの状態を削除する。
+      try {
+        await desktop.closeApp();
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      try {
+        removeFixtureEntry(workspaceStatePath, 'file');
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      if (cleanupErrors.length === 1) throw cleanupErrors[0];
+      if (cleanupErrors.length > 1) {
+        throw new AggregateError(cleanupErrors, 'アプリの終了とワークスペース状態の削除に失敗しました。', {
+          cause: cleanupErrors[0],
+        });
+      }
     }
   },
 });

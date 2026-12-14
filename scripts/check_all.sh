@@ -79,8 +79,17 @@ if [[ "$check_mode" == "--only-testing" || "$check_mode" == "--sftp-loopback-tes
     fi
     unit_test_filters+=("-only-testing:$unit_test_selector")
   done
+elif [[ "$check_mode" == "--e2e-desktop-test" ]] && (( $# > 1 )); then
+  # e2e に渡せるのはテストファイルだけにし、--workers などで固定フィクスチャを並行実行させない。
+  readonly e2e_file_pattern='^tests/[A-Za-z0-9_/-]+\.e2e\.ts$'
+  for e2e_file in "${@:2}"; do
+    if [[ ! "$e2e_file" =~ "$e2e_file_pattern" || ! -f "e2e/$e2e_file" ]]; then
+      echo "--e2e-desktop-testにはe2e/からの相対パスで既存のtests/*.e2e.tsだけを指定してください。" >&2
+      exit 2
+    fi
+  done
 elif (( $# > 1 )); then
-  echo "追加引数は--only-testingまたは--sftp-loopback-testでのみ使用できます。" >&2
+  echo "追加引数は--only-testing、--sftp-loopback-test、--e2e-desktop-testでのみ使用できます。" >&2
   exit 2
 else
   unit_test_filters=(-only-testing:PKPaneTests)
@@ -285,7 +294,7 @@ elif [[ "$check_mode" == "--build-only" || "$check_mode" == "--e2e-desktop-test"
       echo "e2e doctor の診断結果を確認してください。" >&2
       exit 1
     fi
-    # 2つ目以降の引数は e2e run にそのまま渡し、リグレッションで回すケースをタグやファイルで絞れるようにする。
+    # 2つ目以降の引数（検査済みのテストファイル）を e2e run に渡し、リグレッションで回すケースを絞れるようにする。
     npx --no-install e2e run "${@:2}"
   fi
 elif [[ "$check_mode" == "--test" || "$check_mode" == "--only-testing" || "$check_mode" == "--sandbox-sidebar-test" ]]; then

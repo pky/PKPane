@@ -7,7 +7,6 @@ test('R10 フォルダに入り、戻る、親フォルダへ移動する', asyn
   const outer = join(workspace, 'outer');
   const inner = join(outer, 'inner');
   mkdirSync(inner, { recursive: true });
-  writeFileSync(join(workspace, 'root.txt'), 'root fixture\n');
   writeFileSync(join(outer, 'outer.txt'), 'outer fixture\n');
   writeFileSync(join(inner, 'inner.txt'), 'inner fixture\n');
   const fixtures = { app, screen, desktop };
@@ -20,14 +19,13 @@ test('R10 フォルダに入り、戻る、親フォルダへ移動する', asyn
   await expect(breadcrumbs(screen)).toHaveAccessibleName(/\/regression-workspace\/outer\/inner$/);
   await expect(fileList(screen).getByText('inner.txt')).toBeVisible();
 
-  await clickToolbarButton(screen, 'chevron.backward');
+  await clickToolbarButton(screen, 'chevron.up');
   await expect(breadcrumbs(screen)).toHaveAccessibleName(/\/regression-workspace\/outer$/);
   await expect(fileList(screen).getByText('outer.txt')).toBeVisible();
-  await clickToolbarButton(screen, 'chevron.up');
-  await expect(breadcrumbs(screen)).toHaveAccessibleName(/\/regression-workspace$/);
-  await expect(fileList(screen).getByText('root.txt')).toBeVisible();
+  await clickToolbarButton(screen, 'chevron.backward');
+  await expect(breadcrumbs(screen)).toHaveAccessibleName(/\/regression-workspace\/outer\/inner$/);
+  await expect(fileList(screen).getByText('inner.txt')).toBeVisible();
 
-  expect(readFileSync(join(workspace, 'root.txt'), 'utf8')).toBe('root fixture\n');
   expect(readFileSync(join(outer, 'outer.txt'), 'utf8')).toBe('outer fixture\n');
   expect(readFileSync(join(inner, 'inner.txt'), 'utf8')).toBe('inner fixture\n');
   await app.screenshot('R10');
