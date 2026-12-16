@@ -879,12 +879,15 @@ private final class ThemedTableRowView: NSTableRowView {
 /// インデント制約への参照を、makeView(withIdentifier:)による再利用時にも差し替えられる
 /// よう保持する。
 private final class NameCellView: NSTableCellView {
-  let disclosureButton = NSButton()
-  let loadingIndicator = NSProgressIndicator()
+  struct TreeControls {
+    let disclosureButton: NSButton
+    let loadingIndicator: NSProgressIndicator
+    let indentConstraint: NSLayoutConstraint
+  }
+
+  var treeControls: TreeControls?
   let folderChevron = NSImageView()
   let tagDotsStack = NSStackView()
-  var indentConstraint: NSLayoutConstraint!
-  var disclosureWidthConstraint: NSLayoutConstraint!
   var textTrailingToCellConstraint: NSLayoutConstraint!
   var textTrailingToChevronConstraint: NSLayoutConstraint!
   var textTrailingToDotsConstraint: NSLayoutConstraint!
@@ -1767,37 +1770,63 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
     /// 任せるため明示的な色設定はしない。
     private func nameCellView(for row: FileTreeRow, tableView: NSTableView) -> NSTableCellView {
       let identifier = FileListColumn.name.identifier
+      let supportsTreeExpansion = FileBrowserCapability.supports(
+        .listTreeExpansion, for: parent.presentation.viewMode)
       let cellView: NameCellView
       if let reused = tableView.makeView(withIdentifier: identifier, owner: self)
         as? NameCellView,
-        reused.imageView != nil, reused.textField != nil
+        reused.imageView != nil, reused.textField != nil,
+        (reused.treeControls != nil) == supportsTreeExpansion
       {
         cellView = reused
       } else {
-        cellView = Self.makeNameCellView(identifier: identifier)
+        cellView = Self.makeNameCellView(
+          identifier: identifier, supportsTreeExpansion: supportsTreeExpansion)
       }
       configureNameCell(cellView, for: row)
       return cellView
     }
 
-    private static func makeNameCellView(identifier: NSUserInterfaceItemIdentifier)
-      -> NameCellView
-    {
+    private static func makeNameCellView(
+      identifier: NSUserInterfaceItemIdentifier, supportsTreeExpansion: Bool
+    ) -> NameCellView {
       let cellView = NameCellView()
       cellView.identifier = identifier
 
-      let disclosureButton = cellView.disclosureButton
-      disclosureButton.translatesAutoresizingMaskIntoConstraints = false
-      disclosureButton.isBordered = false
-      disclosureButton.imagePosition = .imageOnly
-      disclosureButton.setButtonType(.momentaryChange)
-      disclosureButton.title = ""
+      let iconLeadingAnchor: NSLayoutXAxisAnchor
+      if supportsTreeExpansion {
+        let disclosureButton = NSButton()
+        disclosureButton.translatesAutoresizingMaskIntoConstraints = false
+        disclosureButton.isBordered = false
+        disclosureButton.imagePosition = .imageOnly
+        disclosureButton.setButtonType(.momentaryChange)
+        disclosureButton.title = ""
 
-      let loadingIndicator = cellView.loadingIndicator
-      loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-      loadingIndicator.style = .spinning
-      loadingIndicator.controlSize = .small
-      loadingIndicator.isDisplayedWhenStopped = false
+        let loadingIndicator = NSProgressIndicator()
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        loadingIndicator.style = .spinning
+        loadingIndicator.controlSize = .small
+        loadingIndicator.isDisplayedWhenStopped = false
+
+        cellView.addSubview(disclosureButton)
+        cellView.addSubview(loadingIndicator)
+        let indentConstraint = disclosureButton.leadingAnchor.constraint(
+          equalTo: cellView.leadingAnchor)
+        NSLayoutConstraint.activate([
+          indentConstraint,
+          disclosureButton.centerYAnchor.constraint(equalTo: cellView.centerYAnchor),
+          disclosureButton.widthAnchor.constraint(equalToConstant: treeDisclosureSlotWidth),
+          disclosureButton.heightAnchor.constraint(equalToConstant: treeDisclosureSlotWidth),
+          loadingIndicator.centerXAnchor.constraint(equalTo: disclosureButton.centerXAnchor),
+          loadingIndicator.centerYAnchor.constraint(equalTo: disclosureButton.centerYAnchor),
+        ])
+        cellView.treeControls = NameCellView.TreeControls(
+          disclosureButton: disclosureButton, loadingIndicator: loadingIndicator,
+          indentConstraint: indentConstraint)
+        iconLeadingAnchor = disclosureButton.trailingAnchor
+      } else {
+        iconLeadingAnchor = cellView.leadingAnchor
+      }
 
       let imageView = NSImageView()
       imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -1821,8 +1850,6 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       tagDotsStack.spacing = 3
       tagDotsStack.alignment = .centerY
 
-      cellView.addSubview(disclosureButton)
-      cellView.addSubview(loadingIndicator)
       cellView.addSubview(imageView)
       cellView.addSubview(textField)
       cellView.addSubview(tagDotsStack)
@@ -1830,12 +1857,6 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       cellView.imageView = imageView
       cellView.textField = textField
 
-      let indentConstraint = disclosureButton.leadingAnchor.constraint(
-        equalTo: cellView.leadingAnchor)
-      cellView.indentConstraint = indentConstraint
-      let disclosureWidthConstraint = disclosureButton.widthAnchor.constraint(
-        equalToConstant: treeDisclosureSlotWidth)
-      cellView.disclosureWidthConstraint = disclosureWidthConstraint
       let textTrailingToCellConstraint = textField.trailingAnchor.constraint(
         lessThanOrEqualTo: cellView.trailingAnchor)
       cellView.textTrailingToCellConstraint = textTrailingToCellConstraint
@@ -1857,13 +1878,7 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       cellView.iconHeightConstraint = iconHeightConstraint
 
       NSLayoutConstraint.activate([
-        indentConstraint,
-        disclosureButton.centerYAnchor.constraint(equalTo: cellView.centerYAnchor),
-        disclosureWidthConstraint,
-        disclosureButton.heightAnchor.constraint(equalToConstant: treeDisclosureSlotWidth),
-        loadingIndicator.centerXAnchor.constraint(equalTo: disclosureButton.centerXAnchor),
-        loadingIndicator.centerYAnchor.constraint(equalTo: disclosureButton.centerYAnchor),
-        imageView.leadingAnchor.constraint(equalTo: disclosureButton.trailingAnchor, constant: 4),
+        imageView.leadingAnchor.constraint(equalTo: iconLeadingAnchor, constant: 4),
         imageView.centerYAnchor.constraint(equalTo: cellView.centerYAnchor),
         iconWidthConstraint,
         iconHeightConstraint,
@@ -1896,40 +1911,40 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       let item = row.item
       let mode = parent.presentation.viewMode
       let showsColumnChevron = FileBrowserCapability.supports(.columnNameChevron, for: mode)
-      let supportsTreeExpansion = FileBrowserCapability.supports(.listTreeExpansion, for: mode)
       let iconPointSize = parent.displayOptions.iconSize.listIconPointSize
       cellView.iconWidthConstraint.constant = iconPointSize
       cellView.iconHeightConstraint.constant = iconPointSize
-      cellView.indentConstraint.constant =
-        supportsTreeExpansion ? CGFloat(row.depth) * treeIndentPerLevel : 0
-      cellView.disclosureWidthConstraint.constant =
-        supportsTreeExpansion ? treeDisclosureSlotWidth : 0
       cellView.textTrailingToCellConstraint.isActive = !showsColumnChevron
       cellView.textTrailingToChevronConstraint.isActive = showsColumnChevron
       cellView.folderChevron.isHidden = !showsColumnChevron || !item.isDirectory
       configureStatusAndTagDots(
         in: cellView, for: item, showsColumnChevron: showsColumnChevron)
 
-      cellView.loadingIndicator.isHidden = !supportsTreeExpansion || !row.isLoadingChildren
-      if supportsTreeExpansion, row.isLoadingChildren {
-        cellView.loadingIndicator.startAnimation(nil)
-      } else {
-        cellView.loadingIndicator.stopAnimation(nil)
-      }
-      if supportsTreeExpansion, row.isExpandable, !row.isLoadingChildren {
-        cellView.disclosureButton.isHidden = false
-        cellView.disclosureButton.image = NSImage(
-          systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
-          accessibilityDescription: row.isExpanded ? "折りたたむ" : "展開する")
-        cellView.disclosureButton.target = self
-        cellView.disclosureButton.action = #selector(handleDisclosureClick(_:))
-        cellView.disclosureButton.setAccessibilityIdentifier("file-disclosure-\(item.name)")
-      } else {
-        cellView.disclosureButton.isHidden = true
-        cellView.disclosureButton.image = nil
-        cellView.disclosureButton.target = nil
-        cellView.disclosureButton.action = nil
-        cellView.disclosureButton.setAccessibilityIdentifier(nil)
+      if let controls = cellView.treeControls {
+        controls.indentConstraint.constant = CGFloat(row.depth) * treeIndentPerLevel
+        let loadingIndicator = controls.loadingIndicator
+        loadingIndicator.isHidden = !row.isLoadingChildren
+        if row.isLoadingChildren {
+          loadingIndicator.startAnimation(nil)
+        } else {
+          loadingIndicator.stopAnimation(nil)
+        }
+        let disclosureButton = controls.disclosureButton
+        if row.isExpandable, !row.isLoadingChildren {
+          disclosureButton.isHidden = false
+          disclosureButton.image = NSImage(
+            systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
+            accessibilityDescription: row.isExpanded ? "折りたたむ" : "展開する")
+          disclosureButton.target = self
+          disclosureButton.action = #selector(handleDisclosureClick(_:))
+          disclosureButton.setAccessibilityIdentifier("file-disclosure-\(item.name)")
+        } else {
+          disclosureButton.isHidden = true
+          disclosureButton.image = nil
+          disclosureButton.target = nil
+          disclosureButton.action = nil
+          disclosureButton.setAccessibilityIdentifier(nil)
+        }
       }
 
       let provider = FileIconProvider.shared
