@@ -1123,13 +1123,18 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
     var parent: FileListView
     var items: [FileTreeRow] = [] {
       didSet {
-        var updatedRowIndexByURL: [URL: Int] = [:]
-        updatedRowIndexByURL.reserveCapacity(items.count)
-        for (index, row) in items.enumerated() where updatedRowIndexByURL[row.item.url] == nil {
-          updatedRowIndexByURL[row.item.url] = index
+        if FileBrowserCapability.supports(.columnBrowsing, for: parent.presentation.viewMode) {
+          rowIndexByURL = Dictionary(
+            zip(items.lazy.map(\.item.url), items.indices), uniquingKeysWith: { first, _ in first })
+        } else {
+          var updatedRowIndexByURL: [URL: Int] = [:]
+          updatedRowIndexByURL.reserveCapacity(items.count)
+          for (index, row) in items.enumerated() where updatedRowIndexByURL[row.item.url] == nil {
+            updatedRowIndexByURL[row.item.url] = index
+          }
+          rowIndexByURL = updatedRowIndexByURL
         }
-        rowIndexByURL = updatedRowIndexByURL
-        iconResolutionRequests.cancelRequestsMissing(from: updatedRowIndexByURL)
+        iconResolutionRequests.cancelRequestsMissing(from: rowIndexByURL)
       }
     }
     var lastDisplayOptions: FileBrowserDisplayOptions?

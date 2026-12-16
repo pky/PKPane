@@ -1888,6 +1888,11 @@ final class FileBrowserSession {
     case allFinderTags(sourceItems: [FileItem])
   }
 
+  private struct ColumnMetadataUpdate: Sendable {
+    let rootItems: [FileItem]?
+    let state: FileBrowserColumnState
+  }
+
   private func cancelMetadataEnrichment() {
     metadataEnrichmentTask?.cancel()
     metadataEnrichmentTask = nil
@@ -2107,15 +2112,21 @@ final class FileBrowserSession {
         !detailedItems.isEmpty || !tagNamesByLocation.isEmpty
       else { return }
       let enrichedItems: [FileItem]
+      let columnMetadataUpdate: ColumnMetadataUpdate?
+      let columnStateRevision = self.selectableItemsColumnStateRevision
       if let allFinderTagSourceItems {
         enrichedItems = await Self.replacingFinderTags(
           in: allFinderTagSourceItems,
           tagNamesByLocation: tagNamesByLocation)
+        columnMetadataUpdate = nil
       } else {
-        enrichedItems = await Self.mergeMetadataEnrichmentResults(
+        (enrichedItems, columnMetadataUpdate) = await Self.mergeMetadataEnrichmentResults(
           detailedItems: detailedItems,
           tagOnlyItems: tagOnlyItems,
-          tagNamesByLocation: tagNamesByLocation)
+          tagNamesByLocation: tagNamesByLocation,
+          rootItems: self.items,
+          columnState: self.columnState,
+          at: destination)
       }
       guard !Task.isCancelled,
         self.metadataEnrichmentGeneration == generation,
@@ -2133,7 +2144,9 @@ final class FileBrowserSession {
       } else {
         self.replaceCachedItems(
           enrichedItems,
-          updatesDirectoryCache: false)
+          updatesDirectoryCache: false,
+          columnMetadataUpdate: self.selectableItemsColumnStateRevision == columnStateRevision
+            ? columnMetadataUpdate : nil)
       }
       self.lastMetadataEnrichmentApplicationDuration =
         ContinuousClock.now - applicationStartedAt
@@ -2156,14 +2169,31 @@ final class FileBrowserSession {
   private nonisolated static func mergeMetadataEnrichmentResults(
     detailedItems: [FileLocation: FileItem],
     tagOnlyItems: [FileItem],
-    tagNamesByLocation: [FileLocation: [String]]
-  ) async -> [FileItem] {
+    tagNamesByLocation: [FileLocation: [String]],
+    rootItems: [FileItem],
+    columnState: FileBrowserColumnState,
+    at destination: FileLocation
+  ) async -> ([FileItem], ColumnMetadataUpdate?) {
     var enrichedItemsByLocation = detailedItems
     for item in tagOnlyItems {
       guard let tagNames = tagNamesByLocation[item.location] else { continue }
       enrichedItemsByLocation[item.location] = item.replacingTags(tagNames)
     }
-    return Array(enrichedItemsByLocation.values)
+    let enrichedItems = Array(enrichedItemsByLocation.values)
+    guard columnState.isActive else { return (enrichedItems, nil) }
+
+    // 補完の適用前に、現在の一覧と表示中のカラムの差し替えをメインスレッド外で準備する。
+    let updatedRootItems = rootItems.map { enrichedItemsByLocation[$0.location] ?? $0 }
+    let rootReplacement = updatedRootItems == rootItems ? nil : updatedRootItems
+    var updatedColumnState = columnState
+    if let rootReplacement {
+      updatedColumnState.setItems(rootReplacement, at: destination)
+    }
+    updatedColumnState = replacingCachedColumnItems(
+      in: updatedColumnState, with: enrichedItemsByLocation)
+    return (
+      enrichedItems, ColumnMetadataUpdate(rootItems: rootReplacement, state: updatedColumnState)
+    )
   }
 
   private nonisolated static func replacingFinderTags(
@@ -3291,16 +3321,21 @@ final class FileBrowserSession {
   /// 64件補完で、1万件のルート配列やディレクトリキャッシュを64回走査しないための経路。
   private func replaceCachedItems(
     _ updatedItems: [FileItem],
-    updatesDirectoryCache: Bool = true
+    updatesDirectoryCache: Bool = true,
+    columnMetadataUpdate: ColumnMetadataUpdate? = nil
   ) {
     guard !updatedItems.isEmpty else { return }
     let updatesByLocation = Dictionary(
       updatedItems.map { ($0.location, $0) }, uniquingKeysWith: { _, latest in latest })
-    let updatedRootItems = items.map { item in
-      updatesByLocation[item.location] ?? item
-    }
-    if updatedRootItems != items {
-      items = updatedRootItems
+    if let columnMetadataUpdate {
+      if let rootItems = columnMetadataUpdate.rootItems {
+        items = rootItems
+      }
+    } else {
+      let updatedRootItems = items.map { updatesByLocation[$0.location] ?? $0 }
+      if updatedRootItems != items {
+        items = updatedRootItems
+      }
     }
 
     var updatedTreeState = treeState
@@ -3319,11 +3354,9 @@ final class FileBrowserSession {
       treeStateRevision &+= 1
     }
 
-    var updatedColumnState = columnState
-    for column in columnState.columns {
-      let updatedColumnItems = column.items.map { updatesByLocation[$0.location] ?? $0 }
-      updatedColumnState.setItems(updatedColumnItems, at: column.location)
-    }
+    let updatedColumnState =
+      columnMetadataUpdate?.state
+      ?? Self.replacingCachedColumnItems(in: columnState, with: updatesByLocation)
     if updatedColumnState != columnState {
       columnState = updatedColumnState
       columnDisplayCache.removeAll()
@@ -3342,6 +3375,17 @@ final class FileBrowserSession {
           includesHiddenItems: snapshot.includesHiddenItems,
           directoryModifiedAt: snapshot.directoryModifiedAt), at: location)
     }
+  }
+
+  private nonisolated static func replacingCachedColumnItems(
+    in state: FileBrowserColumnState, with updatesByLocation: [FileLocation: FileItem]
+  ) -> FileBrowserColumnState {
+    var updated = state
+    for column in state.columns {
+      let updatedItems = column.items.map { updatesByLocation[$0.location] ?? $0 }
+      updated.setItems(updatedItems, at: column.location)
+    }
+    return updated
   }
 
   private func cacheDirectorySnapshot(_ snapshot: DirectorySnapshot, at location: FileLocation) {
