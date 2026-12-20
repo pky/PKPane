@@ -714,11 +714,13 @@ final class FolderSelectionModel {
     _ folderURL: URL, authorizedAccessRoot: URL? = nil, persist: Bool = true
   ) throws {
     let standardizedURL = folderURL.standardizedFileURL
-    guard canReadWithRetainedVolumesAccess(standardizedURL) else {
-      throw FolderBookmarkAccessError.accessDenied
-    }
+    let needsOwnVolumeScope = !canReadWithRetainedVolumesAccess(standardizedURL)
     let nextAccessRoot: URL
-    if let authorizedAccessRoot {
+    if needsOwnVolumeScope {
+      // ブックマークから解決したURLで対象自身のスコープを開始する。
+      nextAccessRoot = folderURL
+      try accessManager.beginAccess(to: nextAccessRoot, requiresSecurityScope: true)
+    } else if let authorizedAccessRoot {
       nextAccessRoot = authorizedAccessRoot
     } else if homeAccessLease != nil, isWithin(standardizedURL, root: homeDirectory) {
       nextAccessRoot = homeDirectory
@@ -728,6 +730,14 @@ final class FolderSelectionModel {
       nextAccessRoot = root
     } else {
       nextAccessRoot = standardizedURL
+    }
+    defer {
+      if needsOwnVolumeScope {
+        accessManager.endAccess(to: nextAccessRoot)
+      }
+    }
+    guard !needsOwnVolumeScope || accessManager.isReadableDirectory(at: standardizedURL) else {
+      throw FolderBookmarkAccessError.accessDenied
     }
     try accessManager.replaceAccess(from: accessRootURL, to: nextAccessRoot)
     accessRootURL = nextAccessRoot
