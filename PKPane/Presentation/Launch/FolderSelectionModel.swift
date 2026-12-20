@@ -522,7 +522,7 @@ final class FolderSelectionModel {
     }
 
     do {
-      if isWithinCurrentAccessRoot(url), canReadWithRetainedVolumesAccess(url) {
+      if canNavigateWithinCurrentAccessRoot(to: url) {
         navigate(to: url)
       } else {
         try select(url)
@@ -578,7 +578,7 @@ final class FolderSelectionModel {
 
   @discardableResult
   func openLocalFolder(at url: URL, onSelected: ((URL) -> Void)? = nil) -> URL? {
-    if isWithinCurrentAccessRoot(url), canReadWithRetainedVolumesAccess(url) {
+    if canNavigateWithinCurrentAccessRoot(to: url) {
       navigate(to: url)
       onSelected?(url)
       return url
@@ -720,6 +720,9 @@ final class FolderSelectionModel {
       // ブックマークから解決したURLで対象自身のスコープを開始する。
       nextAccessRoot = folderURL
       try accessManager.beginAccess(to: nextAccessRoot, requiresSecurityScope: true)
+    } else if let root = activeIndividualVolumeScope(for: standardizedURL) {
+      // 個別スコープが有効な間は、同じURLで参照を追加して読み取りを維持する。
+      nextAccessRoot = root
     } else if let authorizedAccessRoot {
       nextAccessRoot = authorizedAccessRoot
     } else if homeAccessLease != nil, isWithin(standardizedURL, root: homeDirectory) {
@@ -929,6 +932,18 @@ final class FolderSelectionModel {
   private func isWithinCurrentAccessRoot(_ url: URL) -> Bool {
     guard let accessRootURL else { return false }
     return isWithin(url, root: accessRootURL)
+  }
+
+  private func canNavigateWithinCurrentAccessRoot(to url: URL) -> Bool {
+    guard isWithinCurrentAccessRoot(url), canReadWithRetainedVolumesAccess(url) else {
+      return false
+    }
+    return activeIndividualVolumeScope(for: url).map { $0 == accessRootURL } ?? true
+  }
+
+  private func activeIndividualVolumeScope(for url: URL) -> URL? {
+    guard volumesAccessLease != nil else { return nil }
+    return accessManager.activeSecurityScope(for: url, below: volumesDirectory)
   }
 
   private func canReadWithRetainedVolumesAccess(_ url: URL) -> Bool {

@@ -794,9 +794,20 @@ final class FolderBookmarkAccessManager {
     }
   }
 
-  /// 未解決の保存パスを、保持中の親の許可だけで開けるかを確かめる。
+  /// プロセスが現在このディレクトリを読み取れるかを確かめる。
   func isReadableDirectory(at url: URL) -> Bool {
     canReadDirectory(url)
+  }
+
+  func activeSecurityScope(for url: URL, below root: URL) -> URL? {
+    let rootPath = root.standardizedFileURL.pathComponents
+    let targetPath = url.standardizedFileURL.pathComponents
+    guard targetPath.starts(with: rootPath) else { return nil }
+
+    return securityScopedURLs.filter { scopedURL in
+      let scopedPath = scopedURL.standardizedFileURL.pathComponents
+      return scopedPath.count > rootPath.count && targetPath.starts(with: scopedPath)
+    }.max { $0.standardizedFileURL.path.count < $1.standardizedFileURL.path.count }
   }
 
   func endAccess(to url: URL) {
