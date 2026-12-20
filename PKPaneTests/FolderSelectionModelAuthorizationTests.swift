@@ -645,6 +645,63 @@ struct FolderSelectionModelAuthorizationTests {
     #expect(activeScopes.isEmpty)
   }
 
+  @Test("子のスコープを別タブが保持していてもお気に入りを開くときに親のスコープを保つ")
+  func keepsCurrentVolumeScopeWhenOpeningNestedFavorite() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let card = volumes.appending(path: "SDCard")
+    let photos = card.appending(path: "Photos")
+    let music = card.appending(path: "Music")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    _ = try fixture.favorites.add(card)
+    _ = try fixture.favorites.add(photos)
+    var activeScopes = Set<String>()
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == card.path || url.path == photos.path else {
+          return false
+        }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { url in
+        if url.path == volumes.path { return activeScopes.contains(volumes.path) }
+        return [card, photos].contains { root in
+          activeScopes.contains(root.path) && url.pathComponents.starts(with: root.pathComponents)
+        }
+      })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    var tabModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    model.restoreSavedFolder()
+    tabModel?.restoreSavedFolder()
+    try #require(activeScopes == [volumes.path])
+    let cardFavorite = try #require(model.favoriteLocations.first(where: { $0.url == card }))
+    let photosFavorite = try #require(model.favoriteLocations.first(where: { $0.url == photos }))
+    try #require(tabModel?.openSavedLocation(photosFavorite) == photos)
+    var photosLease = tabModel?.accessLease(for: photos)
+    try #require(photosLease?.rootURL == photos)
+    tabModel = nil
+    try #require(activeScopes.contains(photos.path))
+    try #require(model.openSavedLocation(cardFavorite) == card)
+    try #require(model.accessRootURL == card)
+    try #require(manager.isReadableDirectory(at: music))
+    try #require(activeScopes == [volumes.path, card.path, photos.path])
+
+    try #require(model.openSavedLocation(photosFavorite) == photos)
+    photosLease = nil
+
+    #expect(model.accessRootURL == card)
+    #expect(activeScopes.contains(card.path))
+    #expect(manager.isReadableDirectory(at: card))
+    #expect(manager.isReadableDirectory(at: music))
+  }
+
   @Test("親の許可で読めないボリュームの選択を起動時に保存済みの個別スコープで復元する")
   func restoresVolumeSelectionWithItsOwnSavedScope() throws {
     let fixture = makeFixture()
