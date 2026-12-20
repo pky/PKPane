@@ -108,6 +108,25 @@ struct SidebarPlaceListModelTests {
     #expect(model.places.isEmpty)
   }
 
+  @Test("列挙結果に残るボリュームをアンマウント通知で除外し再マウント時に表示する")
+  func unmountNotificationHidesVolumeUntilRemount() {
+    let notificationCenter = NotificationCenter()
+    let card = volume("/Volumes/phenix_av", name: "phenix_av", isRemovable: true)
+    let source = VolumeSource(volumes: [card])
+    let model = makeModel(notificationCenter: notificationCenter, source: source)
+    model.start()
+    #expect(model.places.map(\.id) == [card.url.path])
+
+    let userInfo = [NSWorkspace.volumeURLUserInfoKey: card.url]
+    notificationCenter.post(
+      name: NSWorkspace.didUnmountNotification, object: nil, userInfo: userInfo)
+    #expect(model.places.isEmpty)
+
+    notificationCenter.post(
+      name: NSWorkspace.didMountNotification, object: nil, userInfo: userInfo)
+    #expect(model.places.map(\.id) == [card.url.path])
+  }
+
   @Test("ボリューム名変更通知で新しい名前へ置き換える")
   func renameNotificationReloadsPlaces() {
     let notificationCenter = NotificationCenter()

@@ -302,6 +302,7 @@
 "対象フォルダまたはその親フォルダを選択してください。" = "Select the target folder or its parent folder.";
 "「%@」を開くには、フォルダへのアクセスを許可してください。" = "Allow access to the folder to open “%@”.";
 "ホームフォルダ内の項目を開くため、アクセスを許可してください。" = "Allow access to your Home folder to open items inside it.";
+"外付けディスクとネットワーク共有を開くため、「Volumes」フォルダへのアクセスを許可してください。" = "Allow access to the “Volumes” folder to open external disks and network shares.";
 "空欄なら接続時に共有を選択" = "Leave blank to choose a share when connecting";
 "共有名を空欄にすると、接続時にmacOSの画面で共有フォルダを選べます。smb://サーバー/共有名の形式で入力すると共有名を自動設定します。" = "Leave the share name blank to choose a shared folder in a macOS dialog when connecting. Enter smb://server/share to fill it in automatically.";
 "フォルダをここに追加" = "Add folders here";

@@ -28,6 +28,10 @@ final class FolderBookmarkRepository {
     self.codec = codec
   }
 
+  func usingStorage(_ storage: any FolderBookmarkStoring) -> FolderBookmarkRepository {
+    FolderBookmarkRepository(storage: storage, codec: codec)
+  }
+
   func save(_ folderURL: URL) throws {
     let bookmarkData = try codec.createBookmark(for: folderURL)
     storage.saveBookmarkData(bookmarkData)
@@ -754,6 +758,8 @@ enum FolderBookmarkAccessError: LocalizedError {
 
 @MainActor
 final class FolderBookmarkAccessManager {
+  static let shared = FolderBookmarkAccessManager()
+
   private var accessCounts: [URL: Int] = [:]
   private var securityScopedURLs: Set<URL> = []
   private let startAccess: (URL) -> Bool
@@ -790,9 +796,26 @@ final class FolderBookmarkAccessManager {
     }
   }
 
-  /// 未解決の保存パスを、保持中の親の許可だけで開けるかを確かめる。
+  /// プロセスが現在このディレクトリを読み取れるかを確かめる。
   func isReadableDirectory(at url: URL) -> Bool {
     canReadDirectory(url)
+  }
+
+  func activeSecurityScope(for url: URL, below root: URL, preferring currentURL: URL?) -> URL? {
+    let rootPath = root.standardizedFileURL.pathComponents
+    let targetPath = url.standardizedFileURL.pathComponents
+    guard targetPath.starts(with: rootPath) else { return nil }
+
+    func coversTarget(_ scopedURL: URL) -> Bool {
+      let scopedPath = scopedURL.standardizedFileURL.pathComponents
+      return scopedPath.count > rootPath.count && targetPath.starts(with: scopedPath)
+    }
+
+    if let currentURL, securityScopedURLs.contains(currentURL), coversTarget(currentURL) {
+      return currentURL
+    }
+    return securityScopedURLs.filter(coversTarget)
+      .max { $0.standardizedFileURL.path.count < $1.standardizedFileURL.path.count }
   }
 
   func endAccess(to url: URL) {

@@ -39,6 +39,7 @@ enum SidebarPlaceEnumerator {
   static func volumePlaces(from volumes: [VolumeInfo]) -> [SidebarPlace] {
     volumes
       .filter(\.isLocal)
+      .filter { !$0.isRootFileSystem || $0.url.standardizedFileURL.path == "/" }
       .filter {
         !$0.url.standardizedFileURL.pathComponents.starts(with: ["/", "System", "Volumes"])
       }

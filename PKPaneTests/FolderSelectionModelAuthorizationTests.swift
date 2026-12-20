@@ -375,6 +375,391 @@ struct FolderSelectionModelAuthorizationTests {
     #expect(fixture.defaults.data(forKey: "home-folder-bookmark") == nil)
   }
 
+  @Test("ボリュームの親を許可対象にし、個別ボリュームの選択では親の許可を保存しない")
+  func requestsVolumesDirectoryAndAcceptsIndividualVolume() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let volume = volumes.appending(path: "SDCard")
+    let target = volume.appending(path: "Photos")
+    var granted = false
+    var requests: [URL] = []
+    let model = makeModel(
+      fixture, volumesDirectory: volumes, isGranted: { granted },
+      authorize: { requested in
+        requests.append(requested)
+        fixture.codec.canCreate = true
+        granted = true
+        return volume
+      })
+
+    #expect(model.openLocalFolder(at: target) == target)
+    #expect(model.selectedFolderURL == target)
+    #expect(model.accessRootURL == volume)
+    #expect(requests == [volumes])
+    #expect(fixture.defaults.data(forKey: "volumes-folder-bookmark") == nil)
+  }
+
+  @Test("ボリュームの親の許可を別フォルダへ移動しても保持し再利用する")
+  func retainsVolumesAuthorizationAcrossNavigation() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let card = volumes.appending(path: "SDCard")
+    let share = volumes.appending(path: "Share")
+    let outside = fixture.home.appending(path: "Documents")
+    var authorized = false
+    var scopeActive = false
+    var prompts = 0
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path, authorized else { return false }
+        scopeActive = true
+        return true
+      }, stopAccess: { _ in scopeActive = false }, isSandboxed: { true },
+      canReadDirectory: { url in
+        url == outside || (scopeActive && url.pathComponents.starts(with: volumes.pathComponents))
+      })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in
+        prompts += 1
+        fixture.codec.canCreate = true
+        authorized = true
+        return volumes
+      })
+
+    #expect(model.openLocalFolder(at: card) == card)
+    #expect(model.openLocalFolder(at: share) == share)
+    #expect(prompts == 1)
+    #expect(model.openLocalFolder(at: outside) == outside)
+    #expect(scopeActive)
+    #expect(model.accessLease(for: share) != nil)
+    #expect(model.openLocalFolder(at: card) == card)
+    #expect(prompts == 1)
+  }
+
+  @Test("親の許可で読めないボリュームは個別に許可し、読める兄弟では再案内しない")
+  func requestsIndividualAuthorizationForUnreadableVolume() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let card = volumes.appending(path: "SDCard")
+    let target = volumes.appending(path: "MountedLater")
+    let sibling = volumes.appending(path: "Share")
+    let outside = fixture.home.appending(path: "Documents")
+    var volumesGranted = false
+    var targetGranted = false
+    var requests: [URL] = []
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { ($0 == volumes && volumesGranted) || ($0 == target && targetGranted) },
+      stopAccess: { _ in }, isSandboxed: { true },
+      canReadDirectory: { url in
+        url == outside || (url == target ? targetGranted : volumesGranted)
+      })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { requested in
+        requests.append(requested)
+        switch requested {
+        case volumes:
+          volumesGranted = true
+          fixture.codec.canCreate = true
+          return volumes
+        case target:
+          targetGranted = true
+          return target
+        default:
+          return nil
+        }
+      })
+
+    try #require(model.openLocalFolder(at: card) == card)
+    try #require(requests == [volumes])
+    try #require(model.openLocalFolder(at: outside) == outside)
+
+    #expect(model.openLocalFolder(at: target) == target)
+    #expect(model.selectedFolderURL == target)
+    #expect(requests == [volumes, target])
+
+    let requestsBeforeSibling = requests
+    #expect(model.openLocalFolder(at: sibling) == sibling)
+    #expect(model.selectedFolderURL == sibling)
+    #expect(requests == requestsBeforeSibling)
+  }
+
+  @Test("ボリュームの親のブックマークを保存できなくても対象を開く")
+  func opensVolumeWhenParentBookmarkCreationFails() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let target = volumes.appending(path: "SDCard")
+    fixture.codec.canCreate = false
+    var granted = false
+    var requests: [URL] = []
+    let model = makeModel(
+      fixture, volumesDirectory: volumes, isGranted: { granted },
+      authorize: { requested in
+        requests.append(requested)
+        granted = true
+        return volumes
+      })
+
+    #expect(model.openLocalFolder(at: target) == target)
+    #expect(model.selectedFolderURL == target)
+    #expect(requests == [volumes])
+    #expect(fixture.defaults.data(forKey: "volumes-folder-bookmark") == nil)
+  }
+
+  @Test("保存したボリュームの親の許可を次のモデルで復元して再案内せず開く")
+  func restoresSavedVolumesAuthorizationAcrossModels() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let card = volumes.appending(path: "SDCard")
+    let share = volumes.appending(path: "Share")
+    let outside = fixture.home.appending(path: "Documents")
+
+    do {
+      var granted = false
+      let model = makeModel(
+        fixture, volumesDirectory: volumes, isGranted: { granted },
+        authorize: { _ in
+          fixture.codec.canCreate = true
+          granted = true
+          return volumes
+        })
+      #expect(model.openLocalFolder(at: card) == card)
+      #expect(model.openLocalFolder(at: outside) == outside)
+    }
+    #expect(fixture.defaults.data(forKey: "volumes-folder-bookmark") != nil)
+
+    var scopeRestored = false
+    var prompts = 0
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path else { return false }
+        scopeRestored = true
+        return true
+      }, stopAccess: { _ in scopeRestored = false }, isSandboxed: { true },
+      canReadDirectory: { url in
+        url == outside || (scopeRestored && url.pathComponents.starts(with: volumes.pathComponents))
+      })
+    let restarted = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in
+        prompts += 1
+        return nil
+      })
+
+    restarted.restoreSavedFolder()
+
+    #expect(scopeRestored)
+    #expect(restarted.selectedFolderURL == outside)
+    #expect(restarted.openLocalFolder(at: share) == share)
+    #expect(prompts == 0)
+  }
+
+  @Test("親の許可で読めないボリュームのお気に入りを保存済みの個別スコープで開く")
+  func opensVolumeFavoriteWithItsOwnSavedScope() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let target = volumes.appending(path: "SDCard/Photos")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    _ = try fixture.favorites.add(target)
+    var activeScopes = Set<String>()
+    var requests: [URL] = []
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == target.path else { return false }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { activeScopes.contains($0.path) })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { requested in
+        requests.append(requested)
+        return nil
+      })
+    model.restoreSavedFolder()
+    try #require(activeScopes.contains(volumes.path))
+    try #require(!manager.isReadableDirectory(at: target))
+    let location = try #require(model.favoriteLocations.first(where: { $0.url == target }))
+
+    #expect(model.openSavedLocation(location) == target)
+    #expect(requests.isEmpty)
+    #expect(model.accessRootURL == target)
+    #expect(manager.isReadableDirectory(at: target))
+  }
+
+  @Test("先に開いたモデルを解放しても後から開いたボリュームの個別スコープを保持する")
+  func retainsVolumeScopeAfterFirstModelReleasesIt() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let target = volumes.appending(path: "SDCard/Photos")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    _ = try fixture.favorites.add(target)
+    var activeScopes = Set<String>()
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == target.path else { return false }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { activeScopes.contains($0.path) })
+    var firstModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    var secondModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    firstModel?.restoreSavedFolder()
+    secondModel?.restoreSavedFolder()
+    try #require(activeScopes == [volumes.path])
+    let location = try #require(firstModel?.favoriteLocations.first(where: { $0.url == target }))
+    try #require(firstModel?.openSavedLocation(location) == target)
+    try #require(firstModel?.accessRootURL == target)
+    try #require(manager.isReadableDirectory(at: target))
+    try #require(secondModel?.openLocalFolder(at: target) == target)
+    var secondLease = secondModel?.accessLease(for: target)
+
+    firstModel = nil
+
+    #expect(activeScopes.contains(volumes.path))
+    #expect(manager.isReadableDirectory(at: target))
+    #expect(secondModel?.accessRootURL == target)
+    #expect(secondLease?.rootURL == target)
+
+    secondModel = nil
+    secondLease = nil
+    #expect(activeScopes.isEmpty)
+  }
+
+  @Test("子のスコープを別タブが保持していてもお気に入りを開くときに親のスコープを保つ")
+  func keepsCurrentVolumeScopeWhenOpeningNestedFavorite() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let card = volumes.appending(path: "SDCard")
+    let photos = card.appending(path: "Photos")
+    let music = card.appending(path: "Music")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    _ = try fixture.favorites.add(card)
+    _ = try fixture.favorites.add(photos)
+    var activeScopes = Set<String>()
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == card.path || url.path == photos.path else {
+          return false
+        }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { url in
+        if url.path == volumes.path { return activeScopes.contains(volumes.path) }
+        return [card, photos].contains { root in
+          activeScopes.contains(root.path) && url.pathComponents.starts(with: root.pathComponents)
+        }
+      })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    var tabModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    model.restoreSavedFolder()
+    tabModel?.restoreSavedFolder()
+    try #require(activeScopes == [volumes.path])
+    let cardFavorite = try #require(model.favoriteLocations.first(where: { $0.url == card }))
+    let photosFavorite = try #require(model.favoriteLocations.first(where: { $0.url == photos }))
+    try #require(tabModel?.openSavedLocation(photosFavorite) == photos)
+    var photosLease = tabModel?.accessLease(for: photos)
+    try #require(photosLease?.rootURL == photos)
+    tabModel = nil
+    try #require(activeScopes.contains(photos.path))
+    try #require(model.openSavedLocation(cardFavorite) == card)
+    try #require(model.accessRootURL == card)
+    try #require(manager.isReadableDirectory(at: music))
+    try #require(activeScopes == [volumes.path, card.path, photos.path])
+
+    try #require(model.openSavedLocation(photosFavorite) == photos)
+    photosLease = nil
+
+    #expect(model.accessRootURL == card)
+    #expect(activeScopes.contains(card.path))
+    #expect(manager.isReadableDirectory(at: card))
+    #expect(manager.isReadableDirectory(at: music))
+  }
+
+  @Test("親の許可で読めないボリュームの選択を起動時に保存済みの個別スコープで復元する")
+  func restoresVolumeSelectionWithItsOwnSavedScope() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let target = volumes.appending(path: "SDCard/Photos")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    fixture.defaults.set(Data(target.path.utf8), forKey: "selected-folder-bookmark")
+    var activeScopes = Set<String>()
+    var requests: [URL] = []
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == target.path else { return false }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { activeScopes.contains($0.path) })
+    let model = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { requested in
+        requests.append(requested)
+        return nil
+      })
+
+    model.restoreSavedFolder()
+
+    try #require(activeScopes.contains(volumes.path))
+    #expect(model.selectedFolderURL == target)
+    #expect(model.accessRootURL == target)
+    #expect(requests.isEmpty)
+    #expect(manager.isReadableDirectory(at: target))
+  }
+
+  @Test("ボリュームの許可を取り消した場合は選択も許可も保存しない")
+  func cancellingVolumesAuthorizationDoesNotOpenOrSave() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    fixture.codec.canCreate = true
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let volume = volumes.appending(path: "SDCard")
+    var prompts = 0
+    let model = makeModel(
+      fixture, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in
+        prompts += 1
+        return nil
+      })
+
+    #expect(model.openLocalFolder(at: volume) == nil)
+    #expect(prompts == 1)
+    #expect(model.selectedFolderURL == nil)
+    #expect(model.accessRootURL == nil)
+    #expect(fixture.defaults.data(forKey: "selected-folder-bookmark") == nil)
+    #expect(fixture.defaults.data(forKey: "volumes-folder-bookmark") == nil)
+  }
+
   @Test("保存ホーム権限が失効していても復元時は案内せず起動案内で一回だけ取得する")
   func expiredHomeAuthorizationIsRequestedAtLaunch() {
     let fixture = makeFixture()
@@ -741,6 +1126,7 @@ struct FolderSelectionModelAuthorizationTests {
   private func makeModel(
     _ fixture: Fixture,
     accessManager: FolderBookmarkAccessManager? = nil,
+    volumesDirectory: URL? = nil,
     isGranted: @escaping () -> Bool,
     authorize: @escaping @MainActor (URL) -> URL?
   ) -> FolderSelectionModel {
@@ -762,7 +1148,16 @@ struct FolderSelectionModelAuthorizationTests {
           startAccess: { _ in isGranted() }, stopAccess: { _ in },
           isSandboxed: { true }, canReadDirectory: { _ in isGranted() }),
       defaults: fixture.defaults, homeDirectory: fixture.home,
+      volumesDirectory: volumesDirectory
+        ?? FileManager.default.temporaryDirectory.appending(path: fixture.suite),
       folderAuthorizationProvider: authorize)
+  }
+
+  private func makeTemporaryVolumesDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appending(path: "PKPaneVolumes-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
   }
 }
 
