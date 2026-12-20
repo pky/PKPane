@@ -758,6 +758,8 @@ enum FolderBookmarkAccessError: LocalizedError {
 
 @MainActor
 final class FolderBookmarkAccessManager {
+  static let shared = FolderBookmarkAccessManager()
+
   private var accessCounts: [URL: Int] = [:]
   private var securityScopedURLs: Set<URL> = []
   private let startAccess: (URL) -> Bool
@@ -799,15 +801,21 @@ final class FolderBookmarkAccessManager {
     canReadDirectory(url)
   }
 
-  func activeSecurityScope(for url: URL, below root: URL) -> URL? {
+  func activeSecurityScope(for url: URL, below root: URL, preferring currentURL: URL?) -> URL? {
     let rootPath = root.standardizedFileURL.pathComponents
     let targetPath = url.standardizedFileURL.pathComponents
     guard targetPath.starts(with: rootPath) else { return nil }
 
-    return securityScopedURLs.filter { scopedURL in
+    func coversTarget(_ scopedURL: URL) -> Bool {
       let scopedPath = scopedURL.standardizedFileURL.pathComponents
       return scopedPath.count > rootPath.count && targetPath.starts(with: scopedPath)
-    }.max { $0.standardizedFileURL.path.count < $1.standardizedFileURL.path.count }
+    }
+
+    if let currentURL, securityScopedURLs.contains(currentURL), coversTarget(currentURL) {
+      return currentURL
+    }
+    return securityScopedURLs.filter(coversTarget)
+      .max { $0.standardizedFileURL.path.count < $1.standardizedFileURL.path.count }
   }
 
   func endAccess(to url: URL) {

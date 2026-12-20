@@ -53,7 +53,7 @@ final class FolderSelectionModel {
       codec: SystemFolderBookmarkCodec(),
       mode: .favorites
     ),
-    accessManager: FolderBookmarkAccessManager = FolderBookmarkAccessManager(),
+    accessManager: FolderBookmarkAccessManager = .shared,
     defaults: UserDefaults? = nil,
     cloudStorageURL: URL = UserHomeDirectory.current
       .appending(path: "Library/CloudStorage", directoryHint: .isDirectory),
@@ -938,12 +938,15 @@ final class FolderSelectionModel {
     guard isWithinCurrentAccessRoot(url), canReadWithRetainedVolumesAccess(url) else {
       return false
     }
-    return activeIndividualVolumeScope(for: url).map { $0 == accessRootURL } ?? true
+    return activeIndividualVolumeScope(for: url).map {
+      $0.standardizedFileURL.path == accessRootURL?.standardizedFileURL.path
+    } ?? true
   }
 
   private func activeIndividualVolumeScope(for url: URL) -> URL? {
     guard volumesAccessLease != nil else { return nil }
-    return accessManager.activeSecurityScope(for: url, below: volumesDirectory)
+    return accessManager.activeSecurityScope(
+      for: url, below: volumesDirectory, preferring: accessRootURL)
   }
 
   private func canReadWithRetainedVolumesAccess(_ url: URL) -> Bool {
