@@ -135,7 +135,7 @@ final class SidebarPlaceListModel {
           if let path {
             if name == NSWorkspace.didUnmountNotification {
               self.unmountedVolumePaths.insert(path)
-            } else if name == NSWorkspace.didMountNotification {
+            } else {
               self.unmountedVolumePaths.remove(path)
             }
           }
@@ -149,6 +149,7 @@ final class SidebarPlaceListModel {
   func stop() {
     notificationTokens.forEach(notificationCenter.removeObserver)
     notificationTokens.removeAll()
+    unmountedVolumePaths.removeAll()
   }
 
   func availableCapacity(for volumeURL: URL) -> Int64? {
