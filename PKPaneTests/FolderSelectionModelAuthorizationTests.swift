@@ -600,6 +600,51 @@ struct FolderSelectionModelAuthorizationTests {
     #expect(manager.isReadableDirectory(at: target))
   }
 
+  @Test("先に開いたモデルを解放しても後から開いたボリュームの個別スコープを保持する")
+  func retainsVolumeScopeAfterFirstModelReleasesIt() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    let volumes = try makeTemporaryVolumesDirectory()
+    defer { try? FileManager.default.removeItem(at: volumes) }
+    let target = volumes.appending(path: "SDCard/Photos")
+    fixture.codec.canCreate = true
+    fixture.defaults.set(Data(volumes.path.utf8), forKey: "volumes-folder-bookmark")
+    _ = try fixture.favorites.add(target)
+    var activeScopes = Set<String>()
+    let manager = FolderBookmarkAccessManager(
+      startAccess: { url in
+        guard url.path == volumes.path || url.path == target.path else { return false }
+        return activeScopes.insert(url.path).inserted
+      }, stopAccess: { activeScopes.remove($0.path) }, isSandboxed: { true },
+      canReadDirectory: { activeScopes.contains($0.path) })
+    var firstModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    var secondModel: FolderSelectionModel? = makeModel(
+      fixture, accessManager: manager, volumesDirectory: volumes, isGranted: { false },
+      authorize: { _ in nil })
+    firstModel?.restoreSavedFolder()
+    secondModel?.restoreSavedFolder()
+    try #require(activeScopes == [volumes.path])
+    let location = try #require(firstModel?.favoriteLocations.first(where: { $0.url == target }))
+    try #require(firstModel?.openSavedLocation(location) == target)
+    try #require(firstModel?.accessRootURL == target)
+    try #require(manager.isReadableDirectory(at: target))
+    try #require(secondModel?.openLocalFolder(at: target) == target)
+    var secondLease = secondModel?.accessLease(for: target)
+
+    firstModel = nil
+
+    #expect(activeScopes.contains(volumes.path))
+    #expect(manager.isReadableDirectory(at: target))
+    #expect(secondModel?.accessRootURL == target)
+    #expect(secondLease?.rootURL == target)
+
+    secondModel = nil
+    secondLease = nil
+    #expect(activeScopes.isEmpty)
+  }
+
   @Test("親の許可で読めないボリュームの選択を起動時に保存済みの個別スコープで復元する")
   func restoresVolumeSelectionWithItsOwnSavedScope() throws {
     let fixture = makeFixture()
