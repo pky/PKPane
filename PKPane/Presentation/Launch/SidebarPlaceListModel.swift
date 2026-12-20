@@ -76,6 +76,7 @@ final class SidebarPlaceListModel {
   private let fileExists: (URL) -> Bool
   private let displayNameProvider: (URL) -> String
   private var notificationTokens: [NSObjectProtocol] = []
+  @ObservationIgnored private var unmountedVolumePaths: Set<String> = []
   @ObservationIgnored private var isRefreshingAvailableCapacities = false
   @ObservationIgnored private var reloadGeneration: UInt64 = 0
 
@@ -125,9 +126,20 @@ final class SidebarPlaceListModel {
       NSWorkspace.didRenameVolumeNotification,
     ]
     notificationTokens = volumeNotifications.map { name in
-      notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+      notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
+        [weak self] notification in
+        let volumeURL = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+        let path = volumeURL?.standardizedFileURL.path
         MainActor.assumeIsolated {
-          self?.reload()
+          guard let self else { return }
+          if let path {
+            if name == NSWorkspace.didUnmountNotification {
+              self.unmountedVolumePaths.insert(path)
+            } else if name == NSWorkspace.didMountNotification {
+              self.unmountedVolumePaths.remove(path)
+            }
+          }
+          self.reload()
         }
       }
     }
@@ -170,7 +182,9 @@ final class SidebarPlaceListModel {
 
   private func reload() {
     reloadGeneration &+= 1
-    let mountedVolumes = mountedVolumesProvider()
+    let mountedVolumes = mountedVolumesProvider().filter {
+      !unmountedVolumePaths.contains($0.url.standardizedFileURL.path)
+    }
     availableCapacityByVolumePath = Dictionary(
       mountedVolumes.compactMap { volume in
         volume.availableCapacity.map { (volume.url.standardizedFileURL.path, $0) }

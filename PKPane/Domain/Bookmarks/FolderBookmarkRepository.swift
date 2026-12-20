@@ -28,6 +28,10 @@ final class FolderBookmarkRepository {
     self.codec = codec
   }
 
+  func usingStorage(_ storage: any FolderBookmarkStoring) -> FolderBookmarkRepository {
+    FolderBookmarkRepository(storage: storage, codec: codec)
+  }
+
   func save(_ folderURL: URL) throws {
     let bookmarkData = try codec.createBookmark(for: folderURL)
     storage.saveBookmarkData(bookmarkData)
