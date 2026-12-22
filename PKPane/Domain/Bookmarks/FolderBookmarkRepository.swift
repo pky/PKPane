@@ -44,7 +44,8 @@ final class FolderBookmarkRepository {
 
     let resolvedBookmark = try codec.resolveBookmark(bookmarkData)
     if resolvedBookmark.isStale {
-      try save(resolvedBookmark.url)
+      // 作り直せなくても古いブックマークは解決できているので、許可を失わせない。
+      try? save(resolvedBookmark.url)
     }
 
     return resolvedBookmark.url
@@ -85,7 +86,10 @@ struct SystemFolderBookmarkCodec: FolderBookmarkCoding {
   }
 
   func createBookmark(for url: URL) throws -> Data {
-    try url.bookmarkData(
+    // Sandboxではスコープを開始していないブックマーク由来のURLから作り直せない。
+    let didStart = url.startAccessingSecurityScopedResource()
+    defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+    return try url.bookmarkData(
       options: .withSecurityScope,
       includingResourceValuesForKeys: nil,
       relativeTo: nil
@@ -584,8 +588,11 @@ final class FolderLocationListRepository: Sendable {
     do {
       let resolvedBookmark = try codec.resolveBookmark(record.bookmarkData)
       var didRefreshBookmark = false
-      if resolvedBookmark.isStale {
-        record.bookmarkData = try codec.createBookmark(for: resolvedBookmark.url)
+      // 作り直せなくても古いブックマークは解決できているので、未許可扱いにしない。
+      if resolvedBookmark.isStale,
+        let refreshed = try? codec.createBookmark(for: resolvedBookmark.url)
+      {
+        record.bookmarkData = refreshed
         didRefreshBookmark = true
       }
       if record.lastKnownPath == nil {

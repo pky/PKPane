@@ -20,7 +20,9 @@ final class FolderSelectionModel {
   private let usesSystemAuthorizationProvider: Bool
   @ObservationIgnored private var homeAccessLease: WorkspaceBookmarkAccessLease?
   @ObservationIgnored private var volumesAccessLease: WorkspaceBookmarkAccessLease?
-  @ObservationIgnored private var launchFolderAccessLease: WorkspaceBookmarkAccessLease?
+  private let grantRepository: FolderReadGrantRepository
+  @ObservationIgnored private var grantedFolderLeases: [WorkspaceBookmarkAccessLease] = []
+  @ObservationIgnored private var didRestoreGrantedFolders = false
   @ObservationIgnored private var launchFolderAccessURL: URL?
   @ObservationIgnored private var didRequestHomeAccessAtLaunch = false
 
@@ -64,7 +66,8 @@ final class FolderSelectionModel {
     },
     homeDirectory: URL = UserHomeDirectory.current,
     volumesDirectory: URL = URL(filePath: "/Volumes", directoryHint: .isDirectory),
-    folderAuthorizationProvider: (@MainActor (URL) -> URL?)? = nil
+    folderAuthorizationProvider: (@MainActor (URL) -> URL?)? = nil,
+    grantRepository: FolderReadGrantRepository? = nil
   ) {
     self.repository = repository
     self.favoriteRepository = favoriteRepository
@@ -78,6 +81,7 @@ final class FolderSelectionModel {
         storage: UserDefaultsFolderBookmarkStore(
           defaults: self.defaults, key: "home-folder-bookmark"),
         codec: SystemFolderBookmarkCodec())
+    self.grantRepository = grantRepository ?? FolderReadGrantRepository(defaults: self.defaults)
     self.volumesRepository = repository.usingStorage(
       UserDefaultsFolderBookmarkStore(defaults: self.defaults, key: "volumes-folder-bookmark"))
     self.cloudStorageURL = cloudStorageURL.standardizedFileURL
@@ -122,6 +126,7 @@ final class FolderSelectionModel {
   func restoreSavedFolder(requestHomeAccess: Bool = false) {
     restoreHomeAccessIfNeeded()
     restoreVolumesAccessIfNeeded()
+    restoreGrantedFoldersIfNeeded()
     if requestHomeAccess { requestHomeAccessAtLaunchIfNeeded() }
     reloadSavedLocations()
     // 初回の子フォルダ許可は、お気に入りの初期読込み・作成より先に得られる。
@@ -172,14 +177,13 @@ final class FolderSelectionModel {
           errorMessage = String(localized: "対象フォルダまたはその親フォルダを選択してください。")
           return false
         }
-        let lease = try WorkspaceBookmarkAccessLease(url: authorizedURL, manager: accessManager)
+        try retainGrantedFolder(authorizedURL)
         if favoriteLocations.contains(where: {
           ($0.url?.standardizedFileURL.path ?? $0.lastKnownPath) == authorizedURL.path
         }) {
           favoriteLocations = try favoriteRepository.refreshFavoriteBookmark(for: authorizedURL)
           favoriteChangeHandler?()
         }
-        launchFolderAccessLease = lease
         launchFolderAccessURL = authorizedURL
       }
       errorMessage = nil
@@ -245,6 +249,40 @@ final class FolderSelectionModel {
     else { return }
     volumesAccessLease = try? WorkspaceBookmarkAccessLease(
       url: url, manager: accessManager, requiresSecurityScope: true)
+  }
+
+  private func restoreGrantedFoldersIfNeeded() {
+    guard !didRestoreGrantedFolders else { return }
+    didRestoreGrantedFolders = true
+    for grant in grantRepository.load() {
+      guard grantedRoot(covering: grant.url) == nil,
+        let lease = try? WorkspaceBookmarkAccessLease(
+          url: grant.url, manager: accessManager, requiresSecurityScope: true)
+      else { continue }
+      grantedFolderLeases.append(lease)
+      // 古いブックマークはスコープを開始した後でないと作り直せない。
+      if grant.isStale { try? grantRepository.save(grant.url) }
+    }
+  }
+
+  /// 開くパネルで選んだフォルダの許可を保持し、次回起動でも使えるよう保存する。
+  private func retainGrantedFolder(_ url: URL) throws {
+    guard grantedRoot(covering: url) == nil else { return }
+    let lease = try WorkspaceBookmarkAccessLease(url: url, manager: accessManager)
+    grantedFolderLeases.append(lease)
+    do {
+      try grantRepository.save(url)
+    } catch {
+      AppLog.notice(
+        "folder grant not saved: \(PKPaneErrorClassifier.classify(error).displayMessage)",
+        category: "FolderSelection")
+    }
+  }
+
+  private func grantedRoot(covering url: URL) -> URL? {
+    grantedFolderLeases.map(\.rootURL)
+      .filter { isWithin(url, root: $0) }
+      .max { $0.standardizedFileURL.path.count < $1.standardizedFileURL.path.count }
   }
 
   private func retainVolumesAccess(to url: URL) -> Bool {
@@ -547,7 +585,7 @@ final class FolderSelectionModel {
       }
       return try? WorkspaceBookmarkAccessLease(url: volumesDirectory, manager: accessManager)
     }
-    if let root = launchFolderAccessURL, isWithin(url, root: root) {
+    if let root = grantedRoot(covering: url) {
       return try? WorkspaceBookmarkAccessLease(url: root, manager: accessManager)
     }
     guard isWithinCurrentAccessRoot(url), let accessRootURL else { return nil }
@@ -559,9 +597,7 @@ final class FolderSelectionModel {
     var roots = [URL]()
     if homeAccessLease != nil { roots.append(homeDirectory) }
     if volumesAccessLease != nil { roots.append(volumesDirectory) }
-    if launchFolderAccessLease != nil, let launchFolderAccessURL {
-      roots.append(launchFolderAccessURL)
-    }
+    roots.append(contentsOf: grantedFolderLeases.map(\.rootURL))
     if let accessRootURL { roots.append(accessRootURL) }
     var seen = Set<String>()
     return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
@@ -646,6 +682,7 @@ final class FolderSelectionModel {
           return authorizeSavedLocation(location, onSelected: onSelected)
         }
       } else {
+        try retainGrantedFolder(authorizedURL)
         shouldPersist = true
       }
       if shouldPersist {
@@ -729,7 +766,7 @@ final class FolderSelectionModel {
       nextAccessRoot = homeDirectory
     } else if volumesAccessLease != nil, isWithin(standardizedURL, root: volumesDirectory) {
       nextAccessRoot = volumesDirectory
-    } else if let root = launchFolderAccessURL, isWithin(standardizedURL, root: root) {
+    } else if let root = grantedRoot(covering: standardizedURL) {
       nextAccessRoot = root
     } else {
       nextAccessRoot = standardizedURL
@@ -959,7 +996,7 @@ final class FolderSelectionModel {
       isWithinCurrentAccessRoot(url)
       || (homeAccessLease != nil && isWithin(url, root: homeDirectory))
       || (volumesAccessLease != nil && isWithin(url, root: volumesDirectory))
-      || (launchFolderAccessURL.map { isWithin(url, root: $0) } ?? false)
+      || grantedRoot(covering: url) != nil
     return hasParentAccess && accessManager.isReadableDirectory(at: url)
   }
 
