@@ -81,7 +81,8 @@ final class FolderSelectionModel {
         storage: UserDefaultsFolderBookmarkStore(
           defaults: self.defaults, key: "home-folder-bookmark"),
         codec: SystemFolderBookmarkCodec())
-    self.grantRepository = grantRepository ?? FolderReadGrantRepository(defaults: self.defaults)
+    self.grantRepository =
+      grantRepository ?? repository.makeReadGrantRepository(defaults: self.defaults)
     self.volumesRepository = repository.usingStorage(
       UserDefaultsFolderBookmarkStore(defaults: self.defaults, key: "volumes-folder-bookmark"))
     self.cloudStorageURL = cloudStorageURL.standardizedFileURL
@@ -270,6 +271,8 @@ final class FolderSelectionModel {
     guard grantedRoot(covering: url) == nil else { return }
     let lease = try WorkspaceBookmarkAccessLease(url: url, manager: accessManager)
     grantedFolderLeases.append(lease)
+    // SMB上の許可は起動時の解決でネットワークへアクセスし、スコープも開始できないため保存しない。
+    guard !isSMBMountedFolder(url) else { return }
     do {
       try grantRepository.save(url)
     } catch {
