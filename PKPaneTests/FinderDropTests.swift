@@ -146,6 +146,90 @@ struct FinderDropTests {
     #expect(!FileManager.default.fileExists(atPath: destination.path))
   }
 
+  enum RejectedDrop: CaseIterable {
+    case mountedFile, mountedFileCopy
+    case mountedFolder, mountedChild, localFolder, localChild
+  }
+
+  @Test("同じ場所や自分の配下へのドロップを転送前に拒否する", arguments: RejectedDrop.allCases)
+  func rejectsDropWithoutTransfer(_ target: RejectedDrop) async throws {
+    let mounted = target != .localFolder && target != .localChild
+    let fixture = try await Fixture(mounted: mounted)
+    defer { fixture.cleanup() }
+    let browser = fixture.browser
+    let workspace = fixture.workspace
+    let manager = FileManager.default
+    if mounted {
+      try #require(browser.providerID != .local)
+    }
+
+    switch target {
+    case .mountedFile, .mountedFileCopy:
+      workspace.setShowsSecondaryPane(true)
+      let secondary = try #require(workspace.tab(for: .secondary)?.browser)
+      let location = FileLocation(localURL: fixture.folder, providerID: secondary.providerID)
+      secondary.open(location: location)
+      await waitUntil { !secondary.isLoading }
+      try #require(secondary.currentLocation.representsSameDirectory(as: location))
+      #expect(
+        !workspace.transferDroppedItems(
+          [fixture.visible], to: .primary, copyForced: target == .mountedFileCopy))
+      let names = try manager.contentsOfDirectory(atPath: fixture.displayed.path)
+      #expect(Set(names) == [fixture.folder.lastPathComponent, fixture.visible.lastPathComponent])
+      #expect(try Data(contentsOf: fixture.visible) == fixture.content)
+    case .mountedFolder, .mountedChild, .localFolder, .localChild:
+      let source = fixture.external.deletingLastPathComponent()
+      let child = source.appending(path: "child", directoryHint: .isDirectory)
+      try manager.createDirectory(at: child, withIntermediateDirectories: false)
+      let nested = child.appending(path: "nested.txt")
+      try fixture.content.write(to: nested)
+      let destination = target == .mountedChild || target == .localChild ? child : source
+      let location = FileLocation(localURL: destination, providerID: browser.providerID)
+      #expect(
+        !workspace.transferDroppedItems(
+          [source], to: location, in: .primary, copyForced: false))
+      let names = try manager.contentsOfDirectory(atPath: source.path)
+      let childNames = try manager.contentsOfDirectory(atPath: child.path)
+      #expect(Set(names) == [fixture.external.lastPathComponent, child.lastPathComponent])
+      #expect(childNames == [nested.lastPathComponent])
+      #expect(try Data(contentsOf: fixture.external) == fixture.content)
+      #expect(try Data(contentsOf: nested) == fixture.content)
+    }
+    #expect(workspace.pendingTransferConflictBrowser == nil)
+    let jobs = await browser.transferQueue.allJobs()
+    #expect(jobs.isEmpty)
+  }
+
+  @Test("反対ペインで展開した子項目を同じ表示先の直下へ移動する")
+  func movesExpandedChildToSharedDirectory() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let sub = fixture.displayed.appending(path: "sub", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+    let file = sub.appending(path: "x.txt")
+    try fixture.content.write(to: file)
+
+    let workspace = fixture.workspace
+    workspace.setShowsSecondaryPane(true)
+    let secondary = try #require(workspace.tab(for: .secondary)?.browser)
+    let primaryLocation = fixture.browser.currentLocation
+    try #require(secondary.currentLocation.representsSameDirectory(as: primaryLocation))
+    secondary.load()
+    await waitUntil { !secondary.isLoading }
+    let folder = try #require(secondary.items.first { $0.url == sub })
+    secondary.toggleExpansion(of: folder)
+    await waitUntil { secondary.selectableItems.contains { $0.url == file } }
+    let child = try #require(secondary.selectableItems.first { $0.url == file })
+    try #require(workspace.transferDroppedItems([child.url], to: .primary, copyForced: false))
+    await waitUntil {
+      let jobs = await fixture.browser.transferQueue.allJobs()
+      return !jobs.isEmpty && jobs.allSatisfy { $0.state.isTerminal }
+    }
+    let moved = fixture.displayed.appending(path: file.lastPathComponent)
+    #expect(try Data(contentsOf: moved) == fixture.content)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+  }
+
   struct DropOperationCase: Sendable {
     let mask: NSDragOperation
     let expected: NSDragOperation
@@ -181,7 +265,7 @@ struct FinderDropTests {
     let browser: FileBrowserSession
     let workspace: FileWorkspaceModel
 
-    init() async throws {
+    init(mounted: Bool = false) async throws {
       root = FileManager.default.temporaryDirectory.appending(
         path: UUID().uuidString, directoryHint: .isDirectory)
       displayed = root.appending(path: "displayed", directoryHint: .isDirectory)
@@ -198,9 +282,11 @@ struct FinderDropTests {
       for file in [visible, external, other] {
         try content.write(to: file)
       }
+      let provider: any FileBrowserProvider =
+        mounted ? MountedVolumeProvider(volumeURL: root) : LocalFileProvider()
       browser = FileBrowserSession(
-        provider: LocalFileProvider(),
-        initialLocation: FileLocation(localURL: displayed, providerID: .local),
+        provider: provider,
+        initialLocation: FileLocation(localURL: displayed, providerID: provider.id),
         transferQueue: .isolatedForTesting())
       workspace = FileWorkspaceModel(initialBrowser: browser, fileClipboard: MemoryFileClipboard())
       browser.load()
