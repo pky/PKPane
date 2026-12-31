@@ -24,11 +24,17 @@ struct PKPaneApp: App {
 
   var body: some Scene {
     WindowGroup {
-      LaunchView(
-        appMenuModel: appMenuModel,
-        applicationOpenRequestStore: appDelegate.applicationOpenRequestStore
-      )
-      .environment(\.themePalette, themeModel.palette)
+      // 単体テストのホストでは画面を作らず、実ユーザーのフォルダやNASへのアクセスと
+      // それに伴うmacOSの許可ダイアログを起こさない。
+      if TestEnvironmentDetector.isRunningTests(environment: ProcessInfo.processInfo.environment) {
+        EmptyView()
+      } else {
+        LaunchView(
+          appMenuModel: appMenuModel,
+          applicationOpenRequestStore: appDelegate.applicationOpenRequestStore
+        )
+        .environment(\.themePalette, themeModel.palette)
+      }
     }
     // 初回起動時のウィンドウサイズ。最小サイズは LaunchView 側の frame(minWidth:minHeight:)
     // が別に定める(800x520)。この2つは意味が異なるため値を揃えないこと。
