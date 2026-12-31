@@ -252,8 +252,10 @@ final class FileBrowserSession {
   /// 実行待ちのジョブだけを持つ。isTransferringと退役ライフサイクル判定の正本。
   private var executingTransferJobIDs: Set<UUID> = []
   private var resumingTransferJobIDs: Set<UUID> = []
-  private var retryStartDates: [UUID: Date] = [:]
+  /// 再試行中のジョブの、前回の終了状態の更新日時。
+  private var previousTerminalDates: [UUID: Date] = [:]
   private var failedTransferJobID: UUID?
+  private var failedTransferUpdatedAt: Date?
   /// 自動再接続(P1-3)がジョブIDごとに消費した自動リトライ試行回数。手動retryLastTransfer
   /// が呼ばれた時点でリセットされる(手動リトライは自動側の回数制限と独立して常に可能)。
   /// バックオフ待機・キャンセル対応自体はTransferQueue側(Fix A)で完結するため、ここでは
@@ -3493,8 +3495,7 @@ final class FileBrowserSession {
     let sourceProvider = provider
     let destinationProvider = pending.destination.provider
     let destinationLocation = pending.destination.currentLocation
-    retryStartDates[jobID] = .now
-    beginTransfer(pending, jobID: jobID)
+    beginTransfer(pending, jobID: jobID, previousTerminalDate: failedTransferUpdatedAt)
     let autoRetryPlanner = makeAutoRetryPlanner(pending: pending, jobID: jobID)
     Task { [weak self, transferQueue] in
       let (execution, totalBytes, narrowedItems) = await Self.buildRetryAttempt(
@@ -3772,6 +3773,7 @@ final class FileBrowserSession {
         uniqueKeysWithValues: job.items.map { ($0.location, $0.transferOptions) }),
       skippedItemCount: job.skippedItemCount)
     failedTransferJobID = job.id
+    failedTransferUpdatedAt = job.updatedAt
     return true
   }
 
@@ -3981,8 +3983,9 @@ final class FileBrowserSession {
     activeTransferJobIDs.removeAll()
     executingTransferJobIDs.removeAll()
     resumingTransferJobIDs.removeAll()
-    retryStartDates.removeAll()
+    previousTerminalDates.removeAll()
     failedTransferJobID = nil
+    failedTransferUpdatedAt = nil
     previewURL = nil
     autoReconnectAttempts.removeAll()
   }
@@ -5488,20 +5491,24 @@ final class FileBrowserSession {
     return job
   }
 
-  private func beginTransfer(_ transfer: PendingTransfer, jobID: UUID) {
+  private func beginTransfer(
+    _ transfer: PendingTransfer, jobID: UUID, previousTerminalDate: Date? = nil
+  ) {
     startObservingTransferUpdatesIfNeeded()
     activeTransfers[jobID] = transfer
     // 開始時に観測した状態の案内であり、現在OS取得を待っているという断定ではない。
     if transfer.items.contains(where: { cloudDownloadStatuses[$0.url]?.indicatorLabel != nil }) {
       cloudTransferJobIDs.insert(jobID)
     }
-    registerActiveTransfer(jobID)
+    registerActiveTransfer(jobID, previousTerminalDate: previousTerminalDate)
     if transfer.destination !== self {
-      transfer.destination.registerActiveTransfer(jobID)
+      transfer.destination.registerActiveTransfer(
+        jobID, previousTerminalDate: previousTerminalDate)
     }
   }
 
-  private func registerActiveTransfer(_ jobID: UUID) {
+  private func registerActiveTransfer(_ jobID: UUID, previousTerminalDate: Date?) {
+    previousTerminalDates[jobID] = previousTerminalDate
     activeTransferJobIDs.insert(jobID)
     executingTransferJobIDs.insert(jobID)
     isTransferring = !executingTransferJobIDs.isEmpty
@@ -5519,7 +5526,7 @@ final class FileBrowserSession {
     activeTransferJobIDs.remove(jobID)
     executingTransferJobIDs.remove(jobID)
     resumingTransferJobIDs.remove(jobID)
-    retryStartDates[jobID] = nil
+    previousTerminalDates[jobID] = nil
     pausedTransfers[jobID] = nil
     isTransferring = !executingTransferJobIDs.isEmpty
     updateCloudTransferPreparationNotice()
@@ -5977,10 +5984,9 @@ final class FileBrowserSession {
   }
 
   private func receiveTransferUpdates(_ allJobs: [TransferJob]) {
-    // 購読の開始直後に届く前回の終了状態を、再試行の結果として扱わない。
+    // 再試行がキューへ反映されるまでに届く前回の終了状態を、再試行の結果として扱わない。
     let jobs = allJobs.filter { job in
-      guard job.state.isTerminal, let startedAt = retryStartDates[job.id] else { return true }
-      return job.updatedAt >= startedAt
+      !job.state.isTerminal || previousTerminalDates[job.id] != job.updatedAt
     }
     executingTransferJobIDs = Self.recomputedExecutingTransferJobIDs(
       current: executingTransferJobIDs,
@@ -6073,6 +6079,7 @@ final class FileBrowserSession {
       itemOptions: activeTransfer.itemOptions,
       skippedItemCount: activeTransfer.skippedItemCount)
     failedTransferJobID = job.id
+    failedTransferUpdatedAt = job.updatedAt
     Task { [weak self, weak destination] in
       guard let self, let destination else { return }
       if activeTransfer.refreshesBrowsersOnCompletion {
