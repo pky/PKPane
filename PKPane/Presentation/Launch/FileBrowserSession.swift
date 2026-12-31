@@ -252,6 +252,7 @@ final class FileBrowserSession {
   /// 実行待ちのジョブだけを持つ。isTransferringと退役ライフサイクル判定の正本。
   private var executingTransferJobIDs: Set<UUID> = []
   private var resumingTransferJobIDs: Set<UUID> = []
+  private var retryStartDates: [UUID: Date] = [:]
   private var failedTransferJobID: UUID?
   /// 自動再接続(P1-3)がジョブIDごとに消費した自動リトライ試行回数。手動retryLastTransfer
   /// が呼ばれた時点でリセットされる(手動リトライは自動側の回数制限と独立して常に可能)。
@@ -1724,9 +1725,7 @@ final class FileBrowserSession {
           endBrowseSignpostAsCancelled()
           return
         }
-        let classified = PKPaneErrorClassifier.classify(error)
-        self.errorMessage = classified.displayMessage
-        self.listingErrorCategory = classified.category
+        self.presentListingError(error)
       }
       guard !Task.isCancelled else {
         endBrowseSignpostAsCancelled()
@@ -3414,6 +3413,12 @@ final class FileBrowserSession {
     errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
   }
 
+  private func presentListingError(_ error: Error) {
+    let classified = PKPaneErrorClassifier.classify(error)
+    errorMessage = classified.displayMessage
+    listingErrorCategory = classified.category
+  }
+
   /// ゴミ箱はフォルダの許可では読めず、フルディスクアクセスが要る。
   var needsFullDiskAccessForTrash: Bool {
     listingErrorCategory == .accessDenied && providerID == .local
@@ -3488,6 +3493,7 @@ final class FileBrowserSession {
     let sourceProvider = provider
     let destinationProvider = pending.destination.provider
     let destinationLocation = pending.destination.currentLocation
+    retryStartDates[jobID] = .now
     beginTransfer(pending, jobID: jobID)
     let autoRetryPlanner = makeAutoRetryPlanner(pending: pending, jobID: jobID)
     Task { [weak self, transferQueue] in
@@ -3975,6 +3981,7 @@ final class FileBrowserSession {
     activeTransferJobIDs.removeAll()
     executingTransferJobIDs.removeAll()
     resumingTransferJobIDs.removeAll()
+    retryStartDates.removeAll()
     failedTransferJobID = nil
     previewURL = nil
     autoReconnectAttempts.removeAll()
@@ -4351,7 +4358,7 @@ final class FileBrowserSession {
         else { return }
         self.finishColumnLoading(at: location)
         if self.currentLocation == location {
-          self.presentError(error)
+          self.presentListingError(error)
         }
       }
       if self.columnLoadGenerations[location] == generation {
@@ -5512,6 +5519,7 @@ final class FileBrowserSession {
     activeTransferJobIDs.remove(jobID)
     executingTransferJobIDs.remove(jobID)
     resumingTransferJobIDs.remove(jobID)
+    retryStartDates[jobID] = nil
     pausedTransfers[jobID] = nil
     isTransferring = !executingTransferJobIDs.isEmpty
     updateCloudTransferPreparationNotice()
@@ -5968,7 +5976,12 @@ final class FileBrowserSession {
     return executing.union(awaitingEnqueue)
   }
 
-  private func receiveTransferUpdates(_ jobs: [TransferJob]) {
+  private func receiveTransferUpdates(_ allJobs: [TransferJob]) {
+    // 購読の開始直後に届く前回の終了状態を、再試行の結果として扱わない。
+    let jobs = allJobs.filter { job in
+      guard job.state.isTerminal, let startedAt = retryStartDates[job.id] else { return true }
+      return job.updatedAt >= startedAt
+    }
     executingTransferJobIDs = Self.recomputedExecutingTransferJobIDs(
       current: executingTransferJobIDs,
       active: activeTransferJobIDs,
