@@ -250,6 +250,7 @@ struct FinderDropTests {
         transferQueue: browser.transferQueue)
       workspace.activatePane(.secondary)
       workspace.replaceActiveBrowser(with: secondary)
+      secondary.load()
       workspace.activatePane(.primary)
       try #require(secondary.providerID != browser.providerID)
       let parent = target == .localParent || target == .mountedParent
@@ -553,6 +554,7 @@ struct FinderDropTests {
     let reopened = secondary.makePeerSession()
     workspace.activatePane(.secondary)
     workspace.replaceActiveBrowser(with: reopened)
+    reopened.load()
     workspace.activatePane(.primary)
     try #require(await waitUntil { reopened.items.contains { $0.url == displayed } })
     try #require(workspace.retryTransferJob(failed))
