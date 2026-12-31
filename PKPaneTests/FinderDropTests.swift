@@ -586,6 +586,137 @@ struct FinderDropTests {
     }
   }
 
+  @Test(
+    "再試行の準備中に別の転送が一時停止しても両ペインの転送状態を維持する",
+    arguments: [false, true])
+  func keepsBothSessionsTransferringDuringRetry(failsAgain: Bool) async throws {
+    let queue = TransferQueue.isolatedForTesting()
+    let retryGate = AsyncStream<Void>.makeStream()
+    let otherGate = AsyncStream<Void>.makeStream()
+    let provider = RetryProvider(
+      failsAgain: failsAgain, retryGate: retryGate.stream, otherGate: otherGate.stream)
+    let source = FileBrowserSession(
+      provider: provider,
+      initialLocation: FileLocation(remotePath: "./source", providerID: provider.id),
+      transferQueue: queue)
+    let destination = FileBrowserSession(
+      provider: provider,
+      initialLocation: FileLocation(remotePath: "./destination", providerID: provider.id),
+      transferQueue: queue)
+    defer {
+      retryGate.continuation.finish()
+      otherGate.continuation.finish()
+      source.invalidate()
+      destination.invalidate()
+    }
+    let folder = FileItem(
+      remotePath: "./source/folder", url: URL(filePath: "/folder"), providerID: provider.id,
+      isDirectory: true)
+    let other = FileItem(
+      remotePath: "./source/other.txt", url: URL(filePath: "/other.txt"), providerID: provider.id,
+      isDirectory: false)
+    source.copy([folder], to: destination)
+    try #require(await waitUntil { await queue.allJobs().first?.state == .failed })
+    let failed = try #require(await queue.allJobs().first)
+    try #require(
+      await waitUntil { source.canRetryTransfer(failed.id) && !destination.isTransferring })
+
+    source.retryLastTransfer()
+    try #require(await waitUntil { await provider.waitingForRetry })
+    try #require(!source.hasPausedTransfer && !destination.hasPausedTransfer)
+    source.copy([other], to: destination)
+    try #require(await waitUntil { await queue.allJobs().contains { $0.state == .running } })
+    let running = try #require(await queue.allJobs().first { $0.state == .running })
+    try #require(running.id != failed.id)
+    await queue.pause(running.id)
+    otherGate.continuation.finish()
+    // 一時停止したジョブの更新を両セッションが処理した後に再試行の状態を確認する。
+    try #require(await waitUntil { source.hasPausedTransfer && destination.hasPausedTransfer })
+    let jobs = await queue.allJobs()
+    try #require(jobs.first { $0.id == running.id }?.state == .paused)
+    try #require(jobs.first { $0.id == failed.id }?.state == .failed)
+    #expect(source.isTransferring)
+    #expect(destination.isTransferring)
+
+    retryGate.continuation.finish()
+    let expected: TransferJob.State = failsAgain ? .failed : .completed
+    try #require(
+      await waitUntil {
+        let job = await queue.allJobs().first { $0.id == failed.id }
+        return job?.state == expected && job?.updatedAt != failed.updatedAt
+      })
+    await waitUntil { !source.isTransferring && !destination.isTransferring }
+    if failsAgain {
+      #expect(source.canRetryTransfer(failed.id))
+    } else {
+      await waitUntil { source.lastCompletedTransfer != nil }
+      #expect(source.lastCompletedTransfer?.items.map(\.location) == [folder.location])
+    }
+  }
+
+  private actor RetryProvider: FileBrowserTransferProvider {
+    nonisolated let id = FileProviderID(rawValue: "retry")
+    nonisolated let connectionID: FileProviderConnectionID? = nil
+    nonisolated let capabilities: FileProviderCapabilities = [.read, .write, .copyWithinProvider]
+    private let failsAgain: Bool
+    private let retryGate: AsyncStream<Void>
+    private let otherGate: AsyncStream<Void>
+    private var failedOnce = false
+    private(set) var waitingForRetry = false
+
+    init(failsAgain: Bool, retryGate: AsyncStream<Void>, otherGate: AsyncStream<Void>) {
+      self.failsAgain = failsAgain
+      self.retryGate = retryGate
+      self.otherGate = otherGate
+    }
+
+    func contents(of location: FileLocation) async throws -> [FileItem] {
+      if location.remotePath == "./source/folder" && failedOnce {
+        waitingForRetry = true
+        for await _ in retryGate {}
+      }
+      return []
+    }
+
+    func copy(_ item: FileItem, to directory: FileLocation, replacingExisting: Bool) async throws {
+      if !item.isDirectory {
+        for await _ in otherGate {}
+        try Task.checkCancellation()
+        return
+      }
+      guard failedOnce && !failsAgain else {
+        failedOnce = true
+        throw CocoaError(.fileWriteUnknown)
+      }
+    }
+
+    nonisolated func parent(of location: FileLocation) -> FileLocation? { nil }
+
+    nonisolated func breadcrumbs(
+      for location: FileLocation, constrainedTo root: FileLocation?
+    ) -> [FileBrowserBreadcrumb] { [] }
+
+    func createDirectory(named name: String, in location: FileLocation) async throws {
+      throw CocoaError(.fileWriteUnknown)
+    }
+
+    func rename(_ item: FileItem, to name: String) async throws {
+      throw CocoaError(.fileWriteUnknown)
+    }
+
+    func delete(_ item: FileItem) async throws {
+      throw CocoaError(.fileWriteUnknown)
+    }
+
+    func move(_ item: FileItem, to directory: FileLocation, replacingExisting: Bool) async throws {
+      throw CocoaError(.fileWriteUnknown)
+    }
+
+    func removeAfterCrossProviderMove(_ item: FileItem) async throws {
+      throw CocoaError(.fileWriteUnknown)
+    }
+  }
+
   private struct DeniedProvider: FileBrowserOperationProvider {
     let id = FileProviderID.local
     let connectionID: FileProviderConnectionID? = nil
