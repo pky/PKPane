@@ -127,6 +127,7 @@ final class FileWorkspaceModel {
     var items: [FileItem]
     let isTemporary: Bool
     var expandedSource: FileBrowserSession?
+    var allowsMove = true
   }
 
   private typealias DroppedItemsBySource = [ObjectIdentifier: DroppedItems]
@@ -417,6 +418,7 @@ final class FileWorkspaceModel {
   /// FileBrowserSession.prepareTransferRetry/retryLastTransferへそのまま委譲する。
   @discardableResult
   func retryTransferJob(_ job: TransferJob) -> Bool {
+    if retryRetiredTransfer(job) { return true }
     guard let primary = tab(for: .primary)?.browser,
       let secondary = tab(for: .secondary)?.browser
     else { return false }
@@ -461,11 +463,33 @@ final class FileWorkspaceModel {
     return false
   }
 
+  private func retryRetiredTransfer(_ job: TransferJob) -> Bool {
+    guard job.state == .failed || job.state == .cancelled || job.state == .interrupted,
+      let parent = job.items.first?.location.deletingLastPathComponent(),
+      let source = retiredBrowsers.values.first(where: {
+        $0.canRetryLastTransfer && $0.providerID == job.sourceProviderID
+          && $0.currentLocation.representsSameDirectory(as: parent)
+      })
+    else { return false }
+    let browsers = (tabs.map(\.browser) + Array(retiredBrowsers.values)).filter {
+      $0.providerID == job.destinationProviderID && $0.transferQueue === source.transferQueue
+    }
+    guard let template = browsers.first else { return false }
+    let destination =
+      browsers.first { $0.currentLocation == job.destination }
+      ?? template.makeTransferDestinationSession(at: job.destination)
+    // 同じジョブの再試行情報が残っている場合は、元の完了処理も引き継ぐ。
+    source.prepareTransferRetry(job, to: destination)
+    source.retryLastTransfer()
+    return true
+  }
+
   /// 同一起動中の一時停止は各セッションが保持するactiveTransferから再開し、再起動後は
   /// TransferJobのProvider・場所情報を使って2ペインへ対応付けてから再開する。
   @discardableResult
   func resumeTransferJob(_ job: TransferJob) -> Bool {
     guard job.state == .paused else { return false }
+    if retiredBrowsers.values.contains(where: { $0.resumeTransfer(job.id) }) { return true }
     guard let primary = tab(for: .primary)?.browser,
       let secondary = tab(for: .secondary)?.browser
     else {
@@ -1033,6 +1057,8 @@ final class FileWorkspaceModel {
     let removableIdentifiers = retiredBrowsers.compactMap { identifier, browser in
       let isReferenced = referencedBrowsers.contains { $0 === browser }
       return !isReferenced && !browser.hasBackgroundFileOperation
+        && !browser.hasPausedTransfer
+        && !(clipboardSourceIDs.contains(identifier) && browser.canRetryLastTransfer)
         && browser.pendingTransferConflict == nil
         && !(clipboardSourceIDs.contains(identifier) && browser.errorMessage != nil)
         ? identifier : nil
@@ -1263,6 +1289,7 @@ final class FileWorkspaceModel {
     _ urls: [URL],
     to pane: FolderPaneID,
     copyForced: Bool,
+    allowsExternalMove: Bool = true,
     trace: DropPreparationTrace? = nil
   ) -> Bool {
     guard let destination = tab(for: pane)?.browser else {
@@ -1273,6 +1300,7 @@ final class FileWorkspaceModel {
     let itemsBySource = resolveDroppedItems(
       urls, excluding: destination,
       forTransferTo: (destination.currentLocation, destination.transferQueue, destination),
+      allowsExternalMove: allowsExternalMove,
       trace: trace)
     guard
       canTransferDroppedItems(
@@ -1308,6 +1336,7 @@ final class FileWorkspaceModel {
     _ urls: [URL],
     to destination: FileBrowserSession,
     copyForced: Bool,
+    allowsExternalMove: Bool = true,
     trace: DropPreparationTrace? = nil
   ) -> Bool {
     let matchingDisplayedBrowser = tabs.lazy.map(\.browser).first { browser in
@@ -1321,6 +1350,7 @@ final class FileWorkspaceModel {
         destination.currentLocation, destination.transferQueue,
         matchingDisplayedBrowser ?? activeTab.browser
       ),
+      allowsExternalMove: allowsExternalMove,
       trace: trace)
     guard
       !itemsBySource.values.contains(where: { entry in
@@ -1405,6 +1435,7 @@ final class FileWorkspaceModel {
     into folder: FileItem,
     in pane: FolderPaneID,
     copyForced: Bool,
+    allowsExternalMove: Bool = true,
     trace: DropPreparationTrace? = nil
   ) -> Bool {
     guard let destinationBrowser = tab(for: pane)?.browser,
@@ -1416,7 +1447,8 @@ final class FileWorkspaceModel {
       return false
     }
     return transferDroppedItems(
-      urls, to: folder.location, in: pane, copyForced: copyForced, trace: trace)
+      urls, to: folder.location, in: pane, copyForced: copyForced,
+      allowsExternalMove: allowsExternalMove, trace: trace)
   }
 
   /// カラム背景など、表示中セッションの現在地とは異なる階層を明示したドロップ転送。
@@ -1463,6 +1495,7 @@ final class FileWorkspaceModel {
     to location: FileLocation,
     in pane: FolderPaneID,
     copyForced: Bool,
+    allowsExternalMove: Bool = true,
     trace: DropPreparationTrace? = nil
   ) -> Bool {
     guard let destinationBrowser = tab(for: pane)?.browser,
@@ -1478,7 +1511,8 @@ final class FileWorkspaceModel {
     let urls = Self.uniqueDroppedURLs(urls)
     let itemsBySource = resolveDroppedItems(
       urls, excluding: excludedBrowser,
-      forTransferTo: (location, destinationBrowser.transferQueue, destinationBrowser), trace: trace)
+      forTransferTo: (location, destinationBrowser.transferQueue, destinationBrowser),
+      allowsExternalMove: allowsExternalMove, trace: trace)
     guard !itemsBySource.isEmpty else {
       trace?.finish(.rejected)
       return false
@@ -1681,7 +1715,7 @@ final class FileWorkspaceModel {
     !itemsBySource.isEmpty
       && itemsBySource.values.allSatisfy {
         $0.source.canTransferItems(
-          to: destination, removesSourceAfterCopy: removesSourceAfterCopy)
+          to: destination, removesSourceAfterCopy: removesSourceAfterCopy && $0.allowsMove)
       }
   }
 
@@ -1716,6 +1750,7 @@ final class FileWorkspaceModel {
     onCompleted: @escaping @MainActor () -> Void = {}
   ) {
     if entry.isTemporary { retainTemporarySource(entry.source) }
+    let wasMove = wasMove && entry.allowsMove
     transfer(
       entry.items, from: entry.source, to: destination, wasMove: wasMove, trace: trace,
       onCompleted: { [weak browser = entry.expandedSource] in
@@ -1814,6 +1849,7 @@ final class FileWorkspaceModel {
     _ urls: [URL],
     excluding destination: FileBrowserSession?,
     forTransferTo target: DropTarget? = nil,
+    allowsExternalMove: Bool = true,
     trace: DropPreparationTrace? = nil
   ) -> DroppedItemsBySource {
     // 選択と共有する世代別索引を各セッション1回だけ取得し、候補配列をURL辞書へ
@@ -1831,7 +1867,9 @@ final class FileWorkspaceModel {
         let (source, sourceItems) = sourceCandidates.first(where: { $0.1.item(for: url) != nil }),
         let item = sourceItems.item(for: url)
       else {
-        if target != nil { externalURLs.append(url) }
+        guard target != nil else { continue }
+        guard destination?.selectableItemsSnapshot.item(for: url) == nil else { return [:] }
+        externalURLs.append(url)
         continue
       }
       let identifier = ObjectIdentifier(source)
@@ -1842,12 +1880,13 @@ final class FileWorkspaceModel {
       guard externalURLs.allSatisfy(\.isFileURL) else { return [:] }
       do {
         let groups = try externalTransferSources(externalURLs, transferQueue: target.queue)
-        if let destinationURL = target.location.localURL {
-          let directory = FileLocation(directoryURL: destinationURL)
-          guard !groups.contains(where: { overlapsExternalSource($0, destination: directory) })
-          else { return [:] }
+        let names = groups.flatMap(\.items).map(\.name)
+        guard Set(names).count == names.count else {
+          target.errorBrowser.presentError(FileBrowserSessionError.transferUnavailable)
+          return [:]
         }
-        for group in groups {
+        for var group in groups {
+          group.allowsMove = allowsExternalMove
           itemsBySource[ObjectIdentifier(group.source)] = group
         }
       } catch {
@@ -1855,24 +1894,38 @@ final class FileWorkspaceModel {
         return [:]
       }
     }
+    if let destinationURL = target?.location.localURL {
+      let items = itemsBySource.values.flatMap(\.items)
+      guard !overlapsDropDestination(items, destinationURL: destinationURL) else { return [:] }
+    }
     trace?.recordResolution(
       sourceCandidateCount: sourceCandidates.reduce(0) { $0 + $1.1.count },
       resolvedItemCount: itemsBySource.values.reduce(0) { $0 + $1.items.count })
     return itemsBySource
   }
 
-  private func overlapsExternalSource(_ group: DroppedItems, destination: FileLocation) -> Bool {
-    if let parent = group.source.currentLocation.localURL,
-      FileLocation(directoryURL: parent) == destination
-    {
-      return true
+  private func overlapsDropDestination(_ items: [FileItem], destinationURL: URL) -> Bool {
+    let destination = FileLocation(directoryURL: destinationURL)
+    guard let directory = destination.localURL else { return false }
+    let destinationID = try? directory.resourceValues(forKeys: [.fileResourceIdentifierKey])
+      .fileResourceIdentifier
+    let parents = Set(items.compactMap { $0.location.localURL?.deletingLastPathComponent() })
+    for parent in parents {
+      let location = FileLocation(directoryURL: parent)
+      guard let url = location.localURL else { continue }
+      let parentID = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey])
+        .fileResourceIdentifier
+      if let destinationID, let parentID {
+        if destinationID.isEqual(parentID) { return true }
+      } else if location == destination {
+        return true
+      }
     }
-    guard let destinationPath = destination.localURL?.pathComponents else { return false }
-    return group.items.contains { item in
-      guard item.isDirectory,
-        let sourcePath = FileLocation(directoryURL: item.url).localURL?.pathComponents
+    return items.contains { item in
+      guard item.isDirectory, let source = item.location.localURL,
+        let sourcePath = FileLocation(directoryURL: source).localURL?.pathComponents
       else { return false }
-      return destinationPath.starts(with: sourcePath)
+      return directory.pathComponents.starts(with: sourcePath)
     }
   }
 

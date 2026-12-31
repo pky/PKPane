@@ -600,6 +600,9 @@ final class FileBrowserSession {
   var hasBackgroundFileOperation: Bool {
     isTransferring || isArchiving || isPerformingFileOperation || openItemsTask != nil
   }
+  var hasPausedTransfer: Bool {
+    !pausedTransfers.isEmpty || !activeTransferJobIDs.isSubset(of: executingTransferJobIDs)
+  }
   var canArchive: Bool {
     guard capabilities.contains(.write) else { return false }
     return currentLocation.localURL != nil || RemoteArchiveService.supports(provider)

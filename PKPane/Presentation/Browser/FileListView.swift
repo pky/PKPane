@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import os
 
+enum ExternalDropPolicy {
+  @TaskLocal static var allowsMove = false
+}
+
 /// フォルダその場展開の階層1段あたりのインデント幅。
 private let treeIndentPerLevel: CGFloat = 16
 /// 開閉三角(またはロードスピナー)が占める正方形のスロット幅。展開不可な行(ファイル)でも
@@ -2493,7 +2497,9 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       row: Int,
       dropOperation: NSTableView.DropOperation
     ) -> Bool {
-      return acceptDrop(from: info.draggingPasteboard, into: dropFolder(at: row))
+      return acceptDrop(
+        from: info.draggingPasteboard, into: dropFolder(at: row),
+        allowedBy: info.draggingSourceOperationMask)
     }
 
     /// validateDrop/acceptDropの実処理。NSDraggingInfoはAppKitがドラッグセッション中にのみ
@@ -2511,7 +2517,10 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       return item.isDirectory ? item : nil
     }
 
-    func acceptDrop(from pasteboard: NSPasteboard, into folder: FileItem? = nil) -> Bool {
+    func acceptDrop(
+      from pasteboard: NSPasteboard, into folder: FileItem? = nil,
+      allowedBy mask: NSDragOperation = .generic
+    ) -> Bool {
       guard
         let urls = pasteboard.readObjects(
           forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -2519,10 +2528,13 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       else {
         return false
       }
-      if let folder {
-        return parent.onDropURLsIntoFolder(urls, folder)
+      let allowsMove = mask.contains(.generic) || mask.contains(.move)
+      return ExternalDropPolicy.$allowsMove.withValue(allowsMove) {
+        if let folder {
+          return parent.onDropURLsIntoFolder(urls, folder)
+        }
+        return parent.onDropURLs(urls)
       }
-      return parent.onDropURLs(urls)
     }
   }
 }

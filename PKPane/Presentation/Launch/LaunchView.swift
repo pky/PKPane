@@ -1651,6 +1651,7 @@ struct LaunchView: View {
       urls,
       to: destinationBrowser,
       copyForced: NSEvent.modifierFlags.contains(.option),
+      allowsExternalMove: ExternalDropPolicy.allowsMove,
       trace: trace)
   }
 
