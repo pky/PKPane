@@ -122,8 +122,17 @@ final class FileWorkspaceModel {
     let isRecentOrigin: Bool
   }
 
-  private typealias DroppedItemsBySource =
-    [ObjectIdentifier: (source: FileBrowserSession, items: [FileItem])]
+  private struct DroppedItems {
+    let source: FileBrowserSession
+    var items: [FileItem]
+    let isTemporary: Bool
+    var expandedSource: FileBrowserSession?
+  }
+
+  private typealias DroppedItemsBySource = [ObjectIdentifier: DroppedItems]
+  private typealias DropTarget = (
+    location: FileLocation, queue: TransferQueue, errorBrowser: FileBrowserSession
+  )
 
   private struct TransferUndo {
     let source: FileBrowserSession
@@ -1163,26 +1172,12 @@ final class FileWorkspaceModel {
       clipboardChangeCount = generation
     }
     guard !urls.isEmpty, destination.capabilities.contains(.write) else { return }
-    let provider = LocalFileProvider()
     do {
-      // URLだけで権限を広げない。Sandboxで未許可の項目は通常の読取エラーとして扱う。
-      let items = try urls.map { try provider.item(at: $0) }
-      let groups = Dictionary(grouping: items) { $0.url.deletingLastPathComponent() }
-      var parents: [URL] = []
-      for item in items {
-        let parent = item.url.deletingLastPathComponent()
-        if !parents.contains(parent) { parents.append(parent) }
-      }
-      for parent in parents {
-        guard let items = groups[parent] else { continue }
-        let source = FileBrowserSession(
-          provider: provider,
-          initialLocation: FileLocation(localURL: parent, providerID: provider.id),
-          transferQueue: destination.transferQueue, startsBrowsing: false)
-        retiredBrowsers[ObjectIdentifier(source)] = source
-        clipboardSourceIDs.insert(ObjectIdentifier(source))
+      for group in try externalTransferSources(urls, transferQueue: destination.transferQueue) {
+        let source = group.source
+        retainTemporarySource(source)
         transfer(
-          items, from: source, to: destination, wasMove: moving,
+          group.items, from: source, to: destination, wasMove: moving,
           onCompleted: { [weak self, weak source] in
             guard let self, moving, self.fileClipboard.changeCount == generation else { return }
             if self.clipboardChangeCount != generation {
@@ -1196,6 +1191,37 @@ final class FileWorkspaceModel {
     } catch { destination.presentError(error) }
   }
 
+  private func externalTransferSources(
+    _ urls: [URL], transferQueue: TransferQueue
+  ) throws -> [DroppedItems] {
+    guard !urls.isEmpty else { return [] }
+    let provider = LocalFileProvider()
+    // URLだけで権限を広げない。Sandboxで未許可の項目は通常の読取エラーとして扱う。
+    let items = try urls.map { try provider.item(at: $0) }
+    let groups = Dictionary(grouping: items) { $0.url.deletingLastPathComponent() }
+    var seen: Set<URL> = []
+    return items.compactMap { item in
+      let parent = item.url.deletingLastPathComponent()
+      guard seen.insert(parent).inserted, let items = groups[parent] else { return nil }
+      let source = FileBrowserSession(
+        provider: provider,
+        initialLocation: FileLocation(localURL: parent, providerID: provider.id),
+        transferQueue: transferQueue, startsBrowsing: false)
+      return DroppedItems(source: source, items: items, isTemporary: true)
+    }
+  }
+
+  private func retainTemporarySource(_ source: FileBrowserSession) {
+    let identifier = ObjectIdentifier(source)
+    retiredBrowsers[identifier] = source
+    clipboardSourceIDs.insert(identifier)
+  }
+
+  private static func uniqueDroppedURLs(_ urls: [URL]) -> [URL] {
+    var seen: Set<URL> = []
+    return urls.filter { seen.insert($0).inserted }
+  }
+
   @discardableResult
   func transferDroppedItems(
     _ urls: [URL],
@@ -1207,7 +1233,11 @@ final class FileWorkspaceModel {
       trace?.finish(.rejected)
       return false
     }
-    let itemsBySource = resolveDroppedItems(urls, excluding: destination, trace: trace)
+    let urls = Self.uniqueDroppedURLs(urls)
+    let itemsBySource = resolveDroppedItems(
+      urls, excluding: destination,
+      forTransferTo: (destination.currentLocation, destination.transferQueue, destination),
+      trace: trace)
     return enqueueDroppedItems(
       itemsBySource, to: destination, wasMove: wasMove, trace: trace)
   }
@@ -1239,7 +1269,11 @@ final class FileWorkspaceModel {
       trace?.finish(.rejected)
       return false
     }
-    let itemsBySource = resolveDroppedItems(urls, excluding: destination, trace: trace)
+    let urls = Self.uniqueDroppedURLs(urls)
+    let itemsBySource = resolveDroppedItems(
+      urls, excluding: destination,
+      forTransferTo: (destination.currentLocation, destination.transferQueue, destination),
+      trace: trace)
     guard
       canTransferDroppedItems(
         itemsBySource, to: destination, removesSourceAfterCopy: false)
@@ -1280,8 +1314,14 @@ final class FileWorkspaceModel {
       browser.providerID == destination.providerID
         && browser.currentLocation.representsSameDirectory(as: destination.currentLocation)
     }
+    let urls = Self.uniqueDroppedURLs(urls)
     let itemsBySource = resolveDroppedItems(
-      urls, excluding: matchingDisplayedBrowser, trace: trace)
+      urls, excluding: matchingDisplayedBrowser,
+      forTransferTo: (
+        destination.currentLocation, destination.transferQueue,
+        matchingDisplayedBrowser ?? activeTab.browser
+      ),
+      trace: trace)
     guard
       !itemsBySource.values.contains(where: { entry in
         entry.source.providerID == destination.providerID
@@ -1322,9 +1362,8 @@ final class FileWorkspaceModel {
       trace?.recordDestinationInventory(itemCount: destination.items.count, listingCount: 1)
       trace?.prepareForTransfers(sourceGroupCount: itemsBySource.count)
       for entry in itemsBySource.values {
-        self.transfer(
-          entry.items,
-          from: entry.source,
+        self.transferDroppedGroup(
+          entry,
           to: destination,
           wasMove: movesItems && !copyForced,
           trace: trace,
@@ -1400,7 +1439,9 @@ final class FileWorkspaceModel {
     let excludedBrowser =
       destinationBrowser.currentLocation.representsSameDirectory(as: location)
       ? destinationBrowser : nil
-    let itemsBySource = resolveDroppedItems(urls, excluding: excludedBrowser, trace: trace)
+    let itemsBySource = resolveDroppedItems(
+      Self.uniqueDroppedURLs(urls), excluding: excludedBrowser,
+      forTransferTo: (location, destinationBrowser.transferQueue, destinationBrowser), trace: trace)
     guard !itemsBySource.isEmpty else {
       trace?.finish(.rejected)
       return false
@@ -1434,7 +1475,10 @@ final class FileWorkspaceModel {
     let excludedBrowser =
       destinationBrowser.currentLocation.representsSameDirectory(as: location)
       ? destinationBrowser : nil
-    let itemsBySource = resolveDroppedItems(urls, excluding: excludedBrowser, trace: trace)
+    let urls = Self.uniqueDroppedURLs(urls)
+    let itemsBySource = resolveDroppedItems(
+      urls, excluding: excludedBrowser,
+      forTransferTo: (location, destinationBrowser.transferQueue, destinationBrowser), trace: trace)
     guard !itemsBySource.isEmpty else {
       trace?.finish(.rejected)
       return false
@@ -1641,12 +1685,52 @@ final class FileWorkspaceModel {
       }
   }
 
+  private func prepareDroppedSources(
+    _ itemsBySource: DroppedItemsBySource, to destination: FileBrowserSession
+  ) -> DroppedItemsBySource {
+    var prepared = itemsBySource
+    for (id, entry) in itemsBySource where !entry.isTemporary && !entry.source.isRecentFilesActive {
+      guard entry.source.currentLocation.representsSameDirectory(as: destination.currentLocation)
+      else { continue }
+      // 同じフォルダを表示する反対ペインの展開子は、実際の親を転送元にする。
+      let groups = Self.recentTransferGroups(entry.items)
+      guard groups.reduce(0, { $0 + $1.items.count }) == entry.items.count else { return [:] }
+      prepared[id] = nil
+      for group in groups {
+        guard !group.parent.representsSameDirectory(as: destination.currentLocation) else {
+          return [:]
+        }
+        let source = entry.source.makeTransferDestinationSession(at: group.parent)
+        prepared[ObjectIdentifier(source)] = DroppedItems(
+          source: source, items: group.items, isTemporary: true, expandedSource: entry.source)
+      }
+    }
+    return prepared
+  }
+
+  private func transferDroppedGroup(
+    _ entry: DroppedItems,
+    to destination: FileBrowserSession,
+    wasMove: Bool,
+    trace: DropPreparationTrace?,
+    onCompleted: @escaping @MainActor () -> Void = {}
+  ) {
+    if entry.isTemporary { retainTemporarySource(entry.source) }
+    transfer(
+      entry.items, from: entry.source, to: destination, wasMove: wasMove, trace: trace,
+      onCompleted: { [weak browser = entry.expandedSource] in
+        if wasMove { browser?.refresh() }
+        onCompleted()
+      })
+  }
+
   private func enqueueDroppedItems(
     _ itemsBySource: DroppedItemsBySource,
     to destination: FileBrowserSession,
     wasMove: Bool,
     trace: DropPreparationTrace?
   ) -> Bool {
+    let itemsBySource = prepareDroppedSources(itemsBySource, to: destination)
     guard
       canTransferDroppedItems(
         itemsBySource, to: destination, removesSourceAfterCopy: wasMove)
@@ -1657,12 +1741,7 @@ final class FileWorkspaceModel {
     trace?.recordDestinationInventory(itemCount: destination.items.count, listingCount: 0)
     trace?.prepareForTransfers(sourceGroupCount: itemsBySource.count)
     for entry in itemsBySource.values {
-      transfer(
-        entry.items,
-        from: entry.source,
-        to: destination,
-        wasMove: wasMove,
-        trace: trace)
+      transferDroppedGroup(entry, to: destination, wasMove: wasMove, trace: trace)
     }
     return true
   }
@@ -1675,6 +1754,7 @@ final class FileWorkspaceModel {
     wasMove: Bool,
     trace: DropPreparationTrace?
   ) -> Bool {
+    let itemsBySource = prepareDroppedSources(itemsBySource, to: destination)
     guard
       canTransferDroppedItems(
         itemsBySource, to: destination, removesSourceAfterCopy: wasMove)
@@ -1694,9 +1774,8 @@ final class FileWorkspaceModel {
         hasActiveBrowsingResources: destination.hasActiveBrowsingResources)
       trace?.recordDestinationInventory(itemCount: destination.items.count, listingCount: 1)
       for entry in itemsBySource.values {
-        self.transfer(
-          entry.items,
-          from: entry.source,
+        self.transferDroppedGroup(
+          entry,
           to: destination,
           wasMove: wasMove,
           trace: trace,
@@ -1734,6 +1813,7 @@ final class FileWorkspaceModel {
   private func resolveDroppedItems(
     _ urls: [URL],
     excluding destination: FileBrowserSession?,
+    forTransferTo target: DropTarget? = nil,
     trace: DropPreparationTrace? = nil
   ) -> DroppedItemsBySource {
     // 選択と共有する世代別索引を各セッション1回だけ取得し、候補配列をURL辞書へ
@@ -1745,20 +1825,55 @@ final class FileWorkspaceModel {
       return (browser, browser.selectableItemsSnapshot)
     }
     var itemsBySource: DroppedItemsBySource = [:]
+    var externalURLs: [URL] = []
     for url in urls {
       guard
         let (source, sourceItems) = sourceCandidates.first(where: { $0.1.item(for: url) != nil }),
         let item = sourceItems.item(for: url)
       else {
+        if target != nil { externalURLs.append(url) }
         continue
       }
       let identifier = ObjectIdentifier(source)
-      itemsBySource[identifier, default: (source, [])].items.append(item)
+      let group = DroppedItems(source: source, items: [], isTemporary: false)
+      itemsBySource[identifier, default: group].items.append(item)
+    }
+    if let target, !externalURLs.isEmpty {
+      guard externalURLs.allSatisfy(\.isFileURL) else { return [:] }
+      do {
+        let groups = try externalTransferSources(externalURLs, transferQueue: target.queue)
+        if let destinationURL = target.location.localURL {
+          let directory = FileLocation(directoryURL: destinationURL)
+          guard !groups.contains(where: { overlapsExternalSource($0, destination: directory) })
+          else { return [:] }
+        }
+        for group in groups {
+          itemsBySource[ObjectIdentifier(group.source)] = group
+        }
+      } catch {
+        target.errorBrowser.presentError(error)
+        return [:]
+      }
     }
     trace?.recordResolution(
       sourceCandidateCount: sourceCandidates.reduce(0) { $0 + $1.1.count },
       resolvedItemCount: itemsBySource.values.reduce(0) { $0 + $1.items.count })
     return itemsBySource
+  }
+
+  private func overlapsExternalSource(_ group: DroppedItems, destination: FileLocation) -> Bool {
+    if let parent = group.source.currentLocation.localURL,
+      FileLocation(directoryURL: parent) == destination
+    {
+      return true
+    }
+    guard let destinationPath = destination.localURL?.pathComponents else { return false }
+    return group.items.contains { item in
+      guard item.isDirectory,
+        let sourcePath = FileLocation(directoryURL: item.url).localURL?.pathComponents
+      else { return false }
+      return destinationPath.starts(with: sourcePath)
+    }
   }
 
   func transferSelectedItems(to destinationTabID: UUID, wasMove: Bool) {

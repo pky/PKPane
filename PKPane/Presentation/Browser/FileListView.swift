@@ -2469,14 +2469,22 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       proposedRow row: Int,
       proposedDropOperation dropOperation: NSTableView.DropOperation
     ) -> NSDragOperation {
-      guard canAcceptDrop(from: info.draggingPasteboard) else { return [] }
+      let operation = Self.dropOperation(allowedBy: info.draggingSourceOperationMask)
+      guard !operation.isEmpty, canAcceptDrop(from: info.draggingPasteboard) else { return [] }
       if dropFolder(at: row) != nil {
         tableView.setDropRow(row, dropOperation: .on)
       } else {
         tableView.setDropRow(-1, dropOperation: .on)
       }
       // 実際の移動/コピーは既存のワークスペース判定(Optionコピー強制を含む)へ委譲する。
-      return .generic
+      return operation
+    }
+
+    static func dropOperation(allowedBy mask: NSDragOperation) -> NSDragOperation {
+      if mask.contains(.generic) { return .generic }
+      if mask.contains(.move) { return .move }
+      if mask.contains(.copy) { return .copy }
+      return []
     }
 
     func tableView(
