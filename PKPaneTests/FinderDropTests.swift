@@ -17,33 +17,8 @@ struct FinderDropTests {
   func transfersExternalFile(to target: Target, copyForced: Bool) async throws {
     let fixture = try await Fixture()
     defer { fixture.cleanup() }
-    let workspace = fixture.workspace
     let urls = [fixture.external]
-    let destination: URL
-    let accepted: Bool
-    switch target {
-    case .pane:
-      destination = fixture.displayed
-      accepted = workspace.transferDroppedItems(urls, to: .primary, copyForced: copyForced)
-    case .folderRow:
-      destination = fixture.folder
-      let row = try #require(fixture.browser.items.first { $0.url == destination })
-      accepted = workspace.transferDroppedItems(
-        urls, into: row, in: .primary, copyForced: copyForced)
-    case .column:
-      destination = fixture.folder
-      accepted = workspace.transferDroppedItems(
-        urls, to: FileLocation(localURL: destination, providerID: .local),
-        in: .primary, copyForced: copyForced)
-    case .sidebar:
-      destination = fixture.folder
-      let session = FileBrowserSession(
-        provider: LocalFileProvider(),
-        initialLocation: FileLocation(localURL: destination, providerID: .local),
-        transferQueue: fixture.browser.transferQueue)
-      accepted = workspace.transferDroppedItems(urls, to: session, copyForced: copyForced)
-    }
-    try #require(accepted)
+    let destination = try fixture.drop(urls, to: target, copyForced: copyForced)
     try await fixture.checkTransfer(urls, to: destination, copied: copyForced)
   }
 
@@ -230,6 +205,238 @@ struct FinderDropTests {
     #expect(!FileManager.default.fileExists(atPath: file.path))
   }
 
+  enum VisibleDrop: CaseIterable {
+    case expanded, searchResult
+    case localParent, localSelf, localDescendant
+    case mountedParent, mountedSelf, mountedDescendant
+  }
+
+  @Test("表示中の項目を同じペインや重なる転送先へ落とすと拒否する", arguments: VisibleDrop.allCases)
+  func rejectsVisibleDrop(_ target: VisibleDrop) async throws {
+    let mounted = target == .mountedParent || target == .mountedSelf || target == .mountedDescendant
+    let fixture = try await Fixture(mounted: mounted)
+    defer { fixture.cleanup() }
+    let browser = fixture.browser
+    let workspace = fixture.workspace
+    let sub = fixture.displayed.appending(path: "sub", directoryHint: .isDirectory)
+    let child = sub.appending(path: "child", directoryHint: .isDirectory)
+    let file = sub.appending(path: "x.txt")
+    let manager = FileManager.default
+    try manager.createDirectory(at: child, withIntermediateDirectories: true)
+    try fixture.content.write(to: file)
+    browser.refresh()
+    await waitUntil { browser.items.contains { $0.url == sub } }
+
+    let source: URL
+    switch target {
+    case .expanded, .searchResult:
+      if target == .expanded {
+        let row = try #require(browser.items.first { $0.url == sub })
+        browser.toggleExpansion(of: row)
+      } else {
+        browser.setSearchText(file.lastPathComponent)
+      }
+      await waitUntil { browser.selectableItems.contains { $0.url == file } }
+      let item = try #require(browser.selectableItems.first { $0.url == file })
+      try #require(browser.isSearchResult(item) == (target == .searchResult))
+      source = item.url
+    case .localParent, .localSelf, .localDescendant, .mountedParent, .mountedSelf,
+      .mountedDescendant:
+      let provider: any FileBrowserProvider =
+        mounted ? LocalFileProvider() : MountedVolumeProvider(volumeURL: fixture.root)
+      let secondary = FileBrowserSession(
+        provider: provider,
+        initialLocation: FileLocation(localURL: fixture.displayed, providerID: provider.id),
+        transferQueue: browser.transferQueue)
+      workspace.activatePane(.secondary)
+      workspace.replaceActiveBrowser(with: secondary)
+      workspace.activatePane(.primary)
+      try #require(secondary.providerID != browser.providerID)
+      let parent = target == .localParent || target == .mountedParent
+      source = parent ? fixture.visible : sub
+      await waitUntil { secondary.items.contains { $0.url == source } }
+      try #require(secondary.items.contains { $0.url == source })
+      if !parent {
+        let descendant = target == .localDescendant || target == .mountedDescendant
+        let location = FileLocation(
+          localURL: descendant ? child : sub, providerID: browser.providerID)
+        browser.open(location: location)
+        await waitUntil { !browser.isLoading }
+        try #require(browser.currentLocation.representsSameDirectory(as: location))
+      }
+    }
+    #expect(!workspace.transferDroppedItems([source], to: .primary, copyForced: false))
+    await fixture.checkNoTransfer()
+    #expect(try Data(contentsOf: file) == fixture.content)
+    #expect(try Data(contentsOf: fixture.visible) == fixture.content)
+    #expect(try manager.contentsOfDirectory(atPath: child.path).isEmpty)
+    let names = try manager.contentsOfDirectory(atPath: sub.path)
+    #expect(Set(names) == ["child", "x.txt"])
+    #expect(!manager.fileExists(atPath: fixture.displayed.appending(path: "x.txt").path))
+  }
+
+  @Test(
+    "移動許可がないときは外部項目だけをコピーする",
+    arguments: Target.allCases, [false, true])
+  func copiesExternalItemsWithoutMovePermission(to target: Target, mixed: Bool) async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    var urls = [fixture.external]
+    if mixed {
+      let secondary = try #require(fixture.workspace.tab(for: .secondary)?.browser)
+      let location = FileLocation(localURL: fixture.other.deletingLastPathComponent())
+      secondary.open(location: location)
+      await waitUntil { secondary.items.contains { $0.url == fixture.other } }
+      try #require(secondary.items.contains { $0.url == fixture.other })
+      urls.append(fixture.other)
+    }
+    let destination = try fixture.drop(
+      urls, to: target, copyForced: false, allowsExternalMove: false)
+    try await fixture.checkTransfer(
+      urls, to: destination, copied: true, moved: mixed ? fixture.other : nil)
+  }
+
+  struct MovePermission: Sendable {
+    let mask: NSDragOperation
+    let allowed: Bool
+  }
+
+  @Test(
+    "ドロップのコールバック内だけgenericまたはmoveによる外部移動を許可する",
+    arguments: [
+      MovePermission(mask: .generic, allowed: true),
+      MovePermission(mask: .move, allowed: true),
+      MovePermission(mask: [.copy, .move], allowed: true),
+      MovePermission(mask: [.copy, .generic], allowed: true),
+      MovePermission(mask: .copy, allowed: false),
+      MovePermission(mask: .link, allowed: false),
+      MovePermission(mask: [], allowed: false),
+    ], [false, true])
+  func scopesExternalMovePermission(_ permission: MovePermission, intoFolder: Bool) {
+    let url = URL(filePath: "/tmp/document.txt")
+    let folder = FileItem(url: URL(filePath: "/tmp/target"), isDirectory: true)
+    var observed: [Bool] = []
+    let view = FileListView(
+      items: [FileTreeRow](),
+      selectedItemURLs: .constant([]),
+      displayOptions: FileBrowserDisplayOptions(),
+      gitStatuses: nil,
+      nameCell: { Text($0.name) },
+      contextMenu: { _ in EmptyView() },
+      open: { _ in },
+      onDropURLs: { _ in
+        observed.append(ExternalDropPolicy.allowsMove)
+        return true
+      },
+      onDropURLsIntoFolder: { _, _ in
+        observed.append(ExternalDropPolicy.allowsMove)
+        return true
+      })
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.writeObjects([url as NSURL])
+    let coordinator = view.makeCoordinator()
+    #expect(!ExternalDropPolicy.allowsMove)
+    let accepted = coordinator.acceptDrop(
+      from: pasteboard, into: intoFolder ? folder : nil, allowedBy: permission.mask)
+    #expect(accepted)
+    #expect(observed == [permission.allowed])
+    #expect(!ExternalDropPolicy.allowsMove)
+  }
+
+  @Test("異なる親の同名ファイルを一度に落とすと全件を拒否する", arguments: [false, true])
+  func rejectsDuplicateNames(copyForced: Bool) async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let first = fixture.external.deletingLastPathComponent().appending(path: "x.txt")
+    let second = fixture.other.deletingLastPathComponent().appending(path: "x.txt")
+    let otherContent = Data("別の内容".utf8)
+    try fixture.content.write(to: first)
+    try otherContent.write(to: second)
+    #expect(
+      !fixture.workspace.transferDroppedItems(
+        [first, second], to: .primary, copyForced: copyForced))
+    #expect(
+      fixture.browser.errorMessage
+        == FileBrowserSessionError.transferUnavailable.localizedDescription)
+    await fixture.checkNoTransfer()
+    #expect(try Data(contentsOf: first) == fixture.content)
+    #expect(try Data(contentsOf: second) == otherContent)
+    #expect(
+      !FileManager.default.fileExists(atPath: fixture.displayed.appending(path: "x.txt").path))
+  }
+
+  @Test("外部ドロップの一時停止後は再開し、失敗後は再試行できる", arguments: [false, true])
+  func recoversExternalTransfer(fails: Bool) async throws {
+    let queue = TransferQueue.isolatedForTesting(maximumConcurrentTransfers: 1)
+    let fixture = try await Fixture(queue: queue)
+    defer { fixture.cleanup() }
+    let workspace = fixture.workspace
+    let blocker = TransferJob(
+      kind: .copy, items: [FileItem(url: fixture.visible, isDirectory: false)],
+      sourceProviderID: .local, destinationProviderID: .local,
+      destination: FileLocation(localURL: fixture.folder))
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    _ = await queue.enqueue(blocker) { _, _ in
+      for await _ in gate.stream {}
+    }
+    try #require(workspace.transferDroppedItems([fixture.external], to: .primary, copyForced: true))
+    await waitUntil { await queue.allJobs().contains { $0.state == .queued } }
+    let queued = try #require(await queue.allJobs().first { $0.state == .queued })
+    let saved = fixture.root.appending(path: "saved.txt")
+    if fails {
+      try FileManager.default.moveItem(at: fixture.external, to: saved)
+    } else {
+      await queue.pause(queued.id)
+      try #require(await queue.allJobs().first { $0.id == queued.id }?.state == .paused)
+      await waitUntil { !fixture.browser.isTransferring }
+      try #require(workspace.transferDroppedItems([fixture.other], to: .primary, copyForced: true))
+    }
+    gate.continuation.finish()
+    if fails {
+      await waitUntil {
+        await queue.allJobs().contains { $0.id == queued.id && $0.state == .failed }
+          && !fixture.browser.isTransferring
+      }
+      let failed = try #require(
+        await queue.allJobs().first { $0.id == queued.id && $0.state == .failed })
+      try FileManager.default.moveItem(at: saved, to: fixture.external)
+      try #require(workspace.retryTransferJob(failed))
+    } else {
+      await waitUntil { workspace.canUndoLastTransfer }
+      let other = fixture.displayed.appending(path: fixture.other.lastPathComponent)
+      #expect(try Data(contentsOf: other) == fixture.content)
+      let paused = try #require(await queue.allJobs().first { $0.id == queued.id })
+      try #require(paused.state == .paused)
+      try #require(workspace.resumeTransferJob(paused))
+    }
+    await waitUntil {
+      await queue.allJobs().contains { $0.id == queued.id && $0.state == .completed }
+    }
+    let result = fixture.displayed.appending(path: fixture.external.lastPathComponent)
+    #expect(try Data(contentsOf: result) == fixture.content)
+    #expect(try Data(contentsOf: fixture.external) == fixture.content)
+  }
+
+  @Test(
+    "親フォルダの大文字小文字が異なっても同じ実体へのドロップを拒否する",
+    .enabled(
+      if: (try? FileManager.default.temporaryDirectory.resourceValues(
+        forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == false),
+    arguments: [false, true])
+  func rejectsSameDirectoryWithDifferentCase(copyForced: Bool) async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let alias = fixture.root.appending(path: "DISPLAYED", directoryHint: .isDirectory)
+    let file = alias.appending(path: fixture.visible.lastPathComponent)
+    try #require(file.path != fixture.visible.path)
+    try #require(try Data(contentsOf: file) == fixture.content)
+    #expect(!fixture.workspace.transferDroppedItems([file], to: .primary, copyForced: copyForced))
+    await fixture.checkNoTransfer()
+    #expect(try Data(contentsOf: fixture.visible) == fixture.content)
+  }
+
   struct DropOperationCase: Sendable {
     let mask: NSDragOperation
     let expected: NSDragOperation
@@ -265,7 +472,7 @@ struct FinderDropTests {
     let browser: FileBrowserSession
     let workspace: FileWorkspaceModel
 
-    init(mounted: Bool = false) async throws {
+    init(mounted: Bool = false, queue: TransferQueue = .isolatedForTesting()) async throws {
       root = FileManager.default.temporaryDirectory.appending(
         path: UUID().uuidString, directoryHint: .isDirectory)
       displayed = root.appending(path: "displayed", directoryHint: .isDirectory)
@@ -287,14 +494,52 @@ struct FinderDropTests {
       browser = FileBrowserSession(
         provider: provider,
         initialLocation: FileLocation(localURL: displayed, providerID: provider.id),
-        transferQueue: .isolatedForTesting())
+        transferQueue: queue)
       workspace = FileWorkspaceModel(initialBrowser: browser, fileClipboard: MemoryFileClipboard())
       browser.load()
       await waitUntil { !browser.isLoading }
       try #require(browser.items.contains { $0.url == visible })
     }
 
-    func checkTransfer(_ files: [URL], to destination: URL, copied: Bool) async throws {
+    func drop(
+      _ urls: [URL], to target: Target, copyForced: Bool, allowsExternalMove: Bool = true
+    ) throws -> URL {
+      let destination = target == .pane ? displayed : folder
+      let accepted: Bool
+      switch target {
+      case .pane:
+        accepted = workspace.transferDroppedItems(
+          urls, to: .primary, copyForced: copyForced, allowsExternalMove: allowsExternalMove)
+      case .folderRow:
+        let row = try #require(browser.items.first { $0.url == destination })
+        accepted = workspace.transferDroppedItems(
+          urls, into: row, in: .primary, copyForced: copyForced,
+          allowsExternalMove: allowsExternalMove)
+      case .column:
+        accepted = workspace.transferDroppedItems(
+          urls, to: FileLocation(localURL: destination, providerID: .local),
+          in: .primary, copyForced: copyForced, allowsExternalMove: allowsExternalMove)
+      case .sidebar:
+        let session = FileBrowserSession(
+          provider: LocalFileProvider(),
+          initialLocation: FileLocation(localURL: destination, providerID: .local),
+          transferQueue: browser.transferQueue)
+        accepted = workspace.transferDroppedItems(
+          urls, to: session, copyForced: copyForced, allowsExternalMove: allowsExternalMove)
+      }
+      try #require(accepted)
+      return destination
+    }
+
+    func checkNoTransfer() async {
+      #expect(workspace.pendingTransferConflictBrowser == nil)
+      let jobs = await browser.transferQueue.allJobs()
+      #expect(jobs.isEmpty)
+    }
+
+    func checkTransfer(
+      _ files: [URL], to destination: URL, copied: Bool, moved: URL? = nil
+    ) async throws {
       await waitUntil {
         let jobs = await browser.transferQueue.allJobs()
         return jobs.flatMap(\.items).count >= files.count && jobs.allSatisfy { $0.state.isTerminal }
@@ -306,7 +551,7 @@ struct FinderDropTests {
       for file in files {
         let result = destination.appending(path: file.lastPathComponent)
         #expect(try Data(contentsOf: result) == content)
-        if copied {
+        if copied && file != moved {
           #expect(try Data(contentsOf: file) == content)
         } else {
           #expect(!FileManager.default.fileExists(atPath: file.path))
