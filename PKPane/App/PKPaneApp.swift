@@ -22,11 +22,17 @@ struct PKPaneApp: App {
     }
   }
 
+  private var isUnitTestHost: Bool {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["PKPANE_UI_TESTING"] != "1"
+      && TestEnvironmentDetector.isRunningTests(environment: environment)
+  }
+
   var body: some Scene {
     WindowGroup {
       // 単体テストのホストでは画面を作らず、実ユーザーのフォルダやNASへのアクセスと
       // それに伴うmacOSの許可ダイアログを起こさない。
-      if TestEnvironmentDetector.isRunningTests(environment: ProcessInfo.processInfo.environment) {
+      if isUnitTestHost {
         EmptyView()
       } else {
         LaunchView(
@@ -46,11 +52,15 @@ struct PKPaneApp: App {
 
     WindowGroup("PKPane", id: FolderWindowRequest.sceneID, for: FolderWindowRequest.self) {
       request in
-      LaunchView(
-        initialFolderRequest: request.wrappedValue,
-        appMenuModel: appMenuModel
-      )
-      .environment(\.themePalette, themeModel.palette)
+      if isUnitTestHost {
+        EmptyView()
+      } else {
+        LaunchView(
+          initialFolderRequest: request.wrappedValue,
+          appMenuModel: appMenuModel
+        )
+        .environment(\.themePalette, themeModel.palette)
+      }
     }
     .defaultSize(width: 1200, height: 760)
     .windowToolbarLabelStyle(fixed: .titleAndIcon)
