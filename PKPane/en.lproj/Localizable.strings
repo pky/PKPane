@@ -190,6 +190,8 @@
 "タグ" = "Tags";
 "候補" = "Suggestions";
 "フォルダへのアクセスを許可…" = "Allow Folder Access…";
+"ゴミ箱を開くには許可が必要です" = "Permission Needed to Open the Trash";
+"「フルディスクアクセス」でPKPaneをオンにして、PKPaneを開き直してください。すでにオンのときは、一覧から削除して追加し直してください。" = "Turn on PKPane under Full Disk Access, then reopen PKPane. If it is already on, remove PKPane from the list and add it again.";
 "パスまたはフォルダ名" = "Path or Folder Name";
 "置換する文字" = "Find";
 "置換後の文字" = "Replace With";

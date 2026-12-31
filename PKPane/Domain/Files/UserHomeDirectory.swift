@@ -25,6 +25,10 @@ enum UserHomeDirectory {
       .standardizedFileURL.path
   }
 
+  static func isTrash(_ url: URL, home: URL = current) -> Bool {
+    url.standardizedFileURL.path == home.appending(path: ".Trash").standardizedFileURL.path
+  }
+
   static func standardFolderURLs(home: URL = current) -> [URL] {
     ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map {
       home.appending(path: $0, directoryHint: .isDirectory)

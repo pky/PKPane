@@ -1020,6 +1020,11 @@ struct ProviderBrowserView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
           } else if browser.isLoading && !browser.isSearchActive {
             ProgressView("読み込み中")
+          } else if browser.needsFullDiskAccessForTrash {
+            TrashAccessGuideView(retry: {
+              browser.clearError()
+              browser.refresh()
+            })
           } else if let errorMessage = browser.errorMessage {
             ContentUnavailableView {
               Label("一覧を読み込めません", systemImage: "exclamationmark.triangle")

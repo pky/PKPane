@@ -451,7 +451,10 @@ final class FileBrowserSession {
   private var fullDiskAccessStatus = FullDiskAccessStatus.unknown
   private(set) var showsHiddenFiles = false
   private var needsHiddenFilesReload = false
-  private(set) var errorMessage: String?
+  private(set) var errorMessage: String? {
+    didSet { errorCategory = nil }
+  }
+  private var errorCategory: PKPaneErrorCategory?
   private(set) var previewURL: URL?
   private(set) var gitStatuses: [URL: GitFileStatus] = [:]
   private(set) var cloudDownloadStatuses: [URL: CloudDownloadStatus] = [:]
@@ -3403,7 +3406,15 @@ final class FileBrowserSession {
   }
 
   func presentError(_ error: Error) {
-    errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
+    let classified = PKPaneErrorClassifier.classify(error)
+    errorMessage = classified.displayMessage
+    errorCategory = classified.category
+  }
+
+  /// ゴミ箱はフォルダの許可では読めず、フルディスクアクセスが要る。
+  var needsFullDiskAccessForTrash: Bool {
+    errorCategory == .accessDenied && usesLocalFileProvider
+      && currentLocation.localURL.map { UserHomeDirectory.isTrash($0) } == true
   }
 
   func cancelTransfer() {
