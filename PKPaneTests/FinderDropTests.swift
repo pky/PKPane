@@ -437,6 +437,237 @@ struct FinderDropTests {
     #expect(try Data(contentsOf: fixture.visible) == fixture.content)
   }
 
+  enum PausedDrop: CaseIterable {
+    case resume, failAfterResume, cancel
+  }
+
+  @Test(
+    "外部ドロップの再開後は取り消し対象を更新し、キャンセル後は一時停止を解除する",
+    arguments: PausedDrop.allCases)
+  func finishesPausedDrop(_ action: PausedDrop) async throws {
+    let queue = TransferQueue.isolatedForTesting(maximumConcurrentTransfers: 1)
+    let fixture = try await Fixture(queue: queue)
+    defer { fixture.cleanup() }
+    let workspace = fixture.workspace
+    let gate = await fixture.blockQueue()
+    defer { gate.finish() }
+    let source = try await fixture.dropKeepingBoth(fixture.external)
+    let queued = try await fixture.job(for: fixture.external, state: .queued)
+    await queue.pause(queued.id)
+    await waitUntil { source.hasPausedTransfer && !fixture.browser.isTransferring }
+    try #require(source.hasPausedTransfer)
+    let paused = try await fixture.job(for: fixture.external, state: .paused)
+    if action == .cancel {
+      await queue.cancel(paused.id)
+      _ = try await fixture.job(for: fixture.external, state: .cancelled)
+      await waitUntil { !source.hasPausedTransfer }
+      #expect(!workspace.canUndoLastTransfer)
+      #expect(source.lastCompletedTransfer == nil)
+      return
+    }
+
+    try #require(workspace.transferDroppedItems([fixture.other], to: .primary, copyForced: true))
+    gate.finish()
+    await waitUntil { workspace.canUndoLastTransfer }
+    let previous = fixture.displayed.appending(path: fixture.other.lastPathComponent)
+    try #require(try Data(contentsOf: previous) == fixture.content)
+
+    let resumeGate = await fixture.blockQueue()
+    defer { resumeGate.finish() }
+    try #require(workspace.resumeTransferJob(paused))
+    let resumed = try await fixture.job(for: fixture.external, state: .queued)
+    #expect(resumed.id == paused.id)
+    let saved = fixture.root.appending(path: "saved.txt")
+    if action == .failAfterResume {
+      try FileManager.default.moveItem(at: fixture.external, to: saved)
+    }
+    resumeGate.finish()
+    if action == .failAfterResume {
+      let failed = try await fixture.job(for: fixture.external, state: .failed)
+      await waitUntil { source.canRetryLastTransfer }
+      try FileManager.default.moveItem(at: saved, to: fixture.external)
+      try #require(workspace.retryTransferJob(failed))
+    }
+    let completed = try await fixture.job(for: fixture.external, state: .completed)
+    #expect(completed.id == paused.id)
+    let name = try #require(completed.items.first?.transferOptions.destinationName)
+    let result = fixture.displayed.appending(path: name)
+    await waitUntil {
+      source.lastCompletedTransfer != nil && fixture.browser.items.contains { $0.url == result }
+    }
+    #expect(!source.hasPausedTransfer)
+    #expect(try Data(contentsOf: result) == fixture.content)
+    workspace.undoLastTransfer()
+    await waitUntil { !fixture.browser.isLoading }
+    #expect(!FileManager.default.fileExists(atPath: result.path))
+    #expect(try Data(contentsOf: previous) == fixture.content)
+    #expect(!workspace.canUndoLastTransfer)
+  }
+
+  @Test(
+    "同じ親からの転送をジョブごとに再試行し、別の転送元の失敗情報を維持する",
+    arguments: [false, true])
+  func retriesOnlyMatchingSource(reverseOrder: Bool) async throws {
+    let queue = TransferQueue.isolatedForTesting(maximumConcurrentTransfers: 1)
+    let fixture = try await Fixture(queue: queue)
+    defer { fixture.cleanup() }
+    let workspace = fixture.workspace
+    let parent = fixture.external.deletingLastPathComponent()
+    let second = parent.appending(path: "second.txt")
+    try fixture.content.write(to: second)
+    let files = [fixture.external, second]
+    let gate = await fixture.blockQueue()
+    defer { gate.finish() }
+    let sources = [
+      try await fixture.dropKeepingBoth(files[0]),
+      try await fixture.dropKeepingBoth(files[1]),
+    ]
+    try #require(sources[0] !== sources[1])
+    for file in files {
+      _ = try await fixture.job(for: file, state: .queued)
+      try FileManager.default.moveItem(
+        at: file, to: fixture.root.appending(path: file.lastPathComponent))
+    }
+    gate.finish()
+    try #require(await waitUntil { sources.allSatisfy(\.canRetryLastTransfer) })
+    for file in files {
+      try FileManager.default.moveItem(
+        at: fixture.root.appending(path: file.lastPathComponent), to: file)
+    }
+
+    let secondary = try #require(workspace.tab(for: .secondary)?.browser)
+    let displayed = parent.appending(path: "displayed.txt")
+    try fixture.content.write(to: displayed)
+    secondary.open(location: FileLocation(localURL: parent))
+    try #require(await waitUntil { secondary.items.contains { $0.url == displayed } })
+    let displayedGate = await fixture.blockQueue()
+    defer { displayedGate.finish() }
+    try #require(workspace.transferDroppedItems([displayed], to: .primary, copyForced: true))
+    _ = try await fixture.job(for: displayed, state: .queued)
+    let saved = fixture.root.appending(path: "saved.txt")
+    try FileManager.default.moveItem(at: displayed, to: saved)
+    displayedGate.finish()
+    let failed = try await fixture.job(for: displayed, state: .failed)
+    try #require(await waitUntil { secondary.canRetryLastTransfer })
+    try FileManager.default.moveItem(at: saved, to: displayed)
+    let reopened = secondary.makePeerSession()
+    workspace.activatePane(.secondary)
+    workspace.replaceActiveBrowser(with: reopened)
+    workspace.activatePane(.primary)
+    try #require(await waitUntil { reopened.items.contains { $0.url == displayed } })
+    try #require(workspace.retryTransferJob(failed))
+    _ = try await fixture.job(for: displayed, state: .completed)
+    try #require(await waitUntil { reopened.lastCompletedTransfer != nil })
+    #expect(sources.allSatisfy(\.canRetryLastTransfer))
+
+    for index in reverseOrder ? [1, 0] : [0, 1] {
+      let file = files[index]
+      let job = try await fixture.job(for: file, state: .failed)
+      try #require(workspace.retryTransferJob(job))
+      let completed = try await fixture.job(for: file, state: .completed)
+      #expect(completed.id == job.id)
+      try #require(await waitUntil { sources[index].lastCompletedTransfer != nil })
+      #expect(sources[index].lastCompletedTransfer?.items.map(\.url) == [file])
+      if sources[1 - index].lastCompletedTransfer == nil {
+        #expect(sources[1 - index].canRetryLastTransfer)
+      }
+      let name = try #require(completed.items.first?.transferOptions.destinationName)
+      let result = fixture.displayed.appending(path: name)
+      #expect(try Data(contentsOf: result) == fixture.content)
+      try #require(workspace.canUndoLastTransfer)
+      workspace.undoLastTransfer()
+      await waitUntil { !fixture.browser.isLoading }
+      #expect(!FileManager.default.fileExists(atPath: result.path))
+      #expect(
+        try Data(contentsOf: fixture.displayed.appending(path: file.lastPathComponent))
+          == fixture.content)
+    }
+  }
+
+  private struct DeniedProvider: FileBrowserOperationProvider {
+    let id = FileProviderID.local
+    let connectionID: FileProviderConnectionID? = nil
+    let capabilities: FileProviderCapabilities = [.read, .write]
+    let listingError: CocoaError.Code
+
+    func contents(of location: FileLocation) async throws -> [FileItem] {
+      throw CocoaError(listingError)
+    }
+
+    func parent(of location: FileLocation) -> FileLocation? { nil }
+    func breadcrumbs(for location: FileLocation, constrainedTo root: FileLocation?)
+      -> [FileBrowserBreadcrumb]
+    {
+      []
+    }
+    func createDirectory(named name: String, in location: FileLocation) async throws {
+      throw CocoaError(.fileWriteNoPermission)
+    }
+    func rename(_ item: FileItem, to name: String) async throws {
+      throw CocoaError(.fileWriteNoPermission)
+    }
+    func delete(_ item: FileItem) async throws {
+      throw CocoaError(.fileWriteNoPermission)
+    }
+  }
+
+  @Test(
+    "ゴミ箱の一覧取得で権限エラーが出たときだけ案内を表示する",
+    arguments: [false, true], [false, true])
+  func limitsTrashGuidanceToListing(trash: Bool, denied: Bool) async throws {
+    let url =
+      trash
+      ? UserHomeDirectory.current.appending(path: ".Trash", directoryHint: .isDirectory)
+      : FileManager.default.temporaryDirectory
+    let provider = DeniedProvider(
+      listingError: denied ? .fileReadNoPermission : .fileReadNoSuchFile)
+    let browser = FileBrowserSession(
+      provider: provider, initialLocation: FileLocation(localURL: url),
+      transferQueue: .isolatedForTesting())
+    let workspace = FileWorkspaceModel(
+      initialBrowser: browser, fileClipboard: MemoryFileClipboard())
+    defer {
+      for tab in workspace.tabs {
+        tab.browser.invalidate()
+      }
+    }
+    browser.load()
+    await waitUntil { !browser.isLoading }
+    let message = try #require(browser.errorMessage)
+    #expect(browser.needsFullDiskAccessForTrash == (trash && denied))
+    #expect(workspace.fileOperationErrorMessage == (trash && denied ? nil : message))
+    browser.delete(FileItem(url: url.appending(path: "document.txt"), isDirectory: false))
+    await waitUntil { !browser.isLoading }
+    #expect(!browser.needsFullDiskAccessForTrash)
+    #expect(workspace.fileOperationErrorMessage != nil)
+    browser.presentError(CocoaError(.fileReadNoPermission))
+    #expect(!browser.needsFullDiskAccessForTrash)
+    #expect(workspace.fileOperationErrorMessage == browser.errorMessage)
+  }
+
+  @Test(
+    "表示中の項目と外部項目が同名なら順序にかかわらず全件を拒否する",
+    arguments: [false, true])
+  func rejectsMixedDuplicateNames(externalFirst: Bool) async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let external = fixture.external.deletingLastPathComponent().appending(
+      path: fixture.visible.lastPathComponent)
+    let content = Data("外部".utf8)
+    try content.write(to: external)
+    let urls = externalFirst ? [external, fixture.visible] : [fixture.visible, external]
+    let row = try #require(fixture.browser.items.first { $0.url == fixture.folder })
+    #expect(
+      !fixture.workspace.transferDroppedItems(urls, into: row, in: .primary, copyForced: false))
+    #expect(
+      fixture.browser.errorMessage
+        == FileBrowserSessionError.transferUnavailable.localizedDescription)
+    await fixture.checkNoTransfer()
+    #expect(try Data(contentsOf: external) == content)
+    #expect(try Data(contentsOf: fixture.visible) == fixture.content)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path).isEmpty)
+  }
+
   struct DropOperationCase: Sendable {
     let mask: NSDragOperation
     let expected: NSDragOperation
@@ -529,6 +760,42 @@ struct FinderDropTests {
       }
       try #require(accepted)
       return destination
+    }
+
+    func blockQueue() async -> AsyncStream<Void>.Continuation {
+      let gate = AsyncStream<Void>.makeStream()
+      let blocker = TransferJob(
+        kind: .copy, items: [FileItem(url: visible, isDirectory: false)],
+        sourceProviderID: .local, destinationProviderID: .local,
+        destination: FileLocation(localURL: folder))
+      _ = await browser.transferQueue.enqueue(blocker) { _, _ in
+        for await _ in gate.stream {}
+      }
+      return gate.continuation
+    }
+
+    func dropKeepingBoth(_ file: URL) async throws -> FileBrowserSession {
+      let original = displayed.appending(path: file.lastPathComponent)
+      try content.write(to: original)
+      browser.refresh()
+      try #require(await waitUntil { browser.items.contains { $0.url == original } })
+      try #require(workspace.transferDroppedItems([file], to: .primary, copyForced: true))
+      let source = try #require(workspace.pendingTransferConflictBrowser)
+      source.resolvePendingTransferConflict(.keepBoth)
+      return source
+    }
+
+    func job(for file: URL, state: TransferJob.State) async throws -> TransferJob {
+      let queue = browser.transferQueue
+      await waitUntil {
+        await queue.allJobs().contains {
+          $0.items.first?.location.localURL == file && $0.state == state
+        }
+      }
+      return try #require(
+        await queue.allJobs().first {
+          $0.items.first?.location.localURL == file && $0.state == state
+        })
     }
 
     func checkNoTransfer() async {
