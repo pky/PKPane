@@ -452,9 +452,9 @@ final class FileBrowserSession {
   private(set) var showsHiddenFiles = false
   private var needsHiddenFilesReload = false
   private(set) var errorMessage: String? {
-    didSet { errorCategory = nil }
+    didSet { listingErrorCategory = nil }
   }
-  private var errorCategory: PKPaneErrorCategory?
+  private var listingErrorCategory: PKPaneErrorCategory?
   private(set) var previewURL: URL?
   private(set) var gitStatuses: [URL: GitFileStatus] = [:]
   private(set) var cloudDownloadStatuses: [URL: CloudDownloadStatus] = [:]
@@ -1724,7 +1724,9 @@ final class FileBrowserSession {
           endBrowseSignpostAsCancelled()
           return
         }
-        self.presentError(error)
+        let classified = PKPaneErrorClassifier.classify(error)
+        self.errorMessage = classified.displayMessage
+        self.listingErrorCategory = classified.category
       }
       guard !Task.isCancelled else {
         endBrowseSignpostAsCancelled()
@@ -3409,14 +3411,12 @@ final class FileBrowserSession {
   }
 
   func presentError(_ error: Error) {
-    let classified = PKPaneErrorClassifier.classify(error)
-    errorMessage = classified.displayMessage
-    errorCategory = classified.category
+    errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
   }
 
   /// ゴミ箱はフォルダの許可では読めず、フルディスクアクセスが要る。
   var needsFullDiskAccessForTrash: Bool {
-    errorCategory == .accessDenied && usesLocalFileProvider
+    listingErrorCategory == .accessDenied && providerID == .local
       && currentLocation.localURL.map { UserHomeDirectory.isTrash($0) } == true
   }
 
@@ -3430,6 +3430,10 @@ final class FileBrowserSession {
   }
 
   var canRetryLastTransfer: Bool { failedTransfer != nil && !isTransferring }
+
+  func canRetryTransfer(_ jobID: UUID) -> Bool {
+    canRetryLastTransfer && failedTransferJobID == jobID
+  }
 
   func retryLastTransfer() {
     guard let failedTransfer else { return }
@@ -3894,7 +3898,7 @@ final class FileBrowserSession {
     isRetiredFromBrowsing = true
     retiredLifecycleDidBecomeIdle = onLifecycleDidBecomeIdle
     stopBrowsingResources()
-    if !isTransferring {
+    if !isTransferring, !hasPausedTransfer {
       stopObservingTransferUpdates()
     }
   }
@@ -5511,7 +5515,7 @@ final class FileBrowserSession {
     pausedTransfers[jobID] = nil
     isTransferring = !executingTransferJobIDs.isEmpty
     updateCloudTransferPreparationNotice()
-    if isRetiredFromBrowsing, !isTransferring {
+    if isRetiredFromBrowsing, !isTransferring, !hasPausedTransfer {
       stopObservingTransferUpdates()
     }
   }
@@ -6030,7 +6034,8 @@ final class FileBrowserSession {
       }
     }
     if !isTransferring, !hasTerminalActiveTransfer {
-      if isRetiredFromBrowsing {
+      // 一時停止中も再開後の完了やキャンセルを受け取るため、購読を維持する。
+      if isRetiredFromBrowsing, !hasPausedTransfer {
         stopObservingTransferUpdates()
       }
       notifyRetiredLifecycleDidBecomeIdle()

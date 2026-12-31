@@ -395,7 +395,11 @@ final class FileWorkspaceModel {
     return clipboardSourceIDs.compactMap { retiredBrowsers[$0] }.first { $0.errorMessage != nil }
   }
   var fileOperationErrorMessage: String? {
-    selectionOpenError ?? fileOperationErrorBrowser?.errorMessage
+    if let selectionOpenError { return selectionOpenError }
+    guard let browser = fileOperationErrorBrowser, !browser.needsFullDiskAccessForTrash else {
+      return nil
+    }
+    return browser.errorMessage
   }
   func clearFileOperationError() {
     if selectionOpenError != nil {
@@ -418,7 +422,10 @@ final class FileWorkspaceModel {
   /// FileBrowserSession.prepareTransferRetry/retryLastTransferへそのまま委譲する。
   @discardableResult
   func retryTransferJob(_ job: TransferJob) -> Bool {
-    if retryRetiredTransfer(job) { return true }
+    if let source = retiredBrowsers.values.first(where: { $0.canRetryTransfer(job.id) }) {
+      source.retryLastTransfer()
+      return true
+    }
     guard let primary = tab(for: .primary)?.browser,
       let secondary = tab(for: .secondary)?.browser
     else { return false }
@@ -461,27 +468,6 @@ final class FileWorkspaceModel {
     }
     tab(for: activePane)?.browser.presentError(FileBrowserSessionError.transferResumeUnavailable)
     return false
-  }
-
-  private func retryRetiredTransfer(_ job: TransferJob) -> Bool {
-    guard job.state == .failed || job.state == .cancelled || job.state == .interrupted,
-      let parent = job.items.first?.location.deletingLastPathComponent(),
-      let source = retiredBrowsers.values.first(where: {
-        $0.canRetryLastTransfer && $0.providerID == job.sourceProviderID
-          && $0.currentLocation.representsSameDirectory(as: parent)
-      })
-    else { return false }
-    let browsers = (tabs.map(\.browser) + Array(retiredBrowsers.values)).filter {
-      $0.providerID == job.destinationProviderID && $0.transferQueue === source.transferQueue
-    }
-    guard let template = browsers.first else { return false }
-    let destination =
-      browsers.first { $0.currentLocation == job.destination }
-      ?? template.makeTransferDestinationSession(at: job.destination)
-    // 同じジョブの再試行情報が残っている場合は、元の完了処理も引き継ぐ。
-    source.prepareTransferRetry(job, to: destination)
-    source.retryLastTransfer()
-    return true
   }
 
   /// 同一起動中の一時停止は各セッションが保持するactiveTransferから再開し、再起動後は
@@ -1880,23 +1866,27 @@ final class FileWorkspaceModel {
       guard externalURLs.allSatisfy(\.isFileURL) else { return [:] }
       do {
         let groups = try externalTransferSources(externalURLs, transferQueue: target.queue)
-        let names = groups.flatMap(\.items).map(\.name)
-        guard Set(names).count == names.count else {
-          target.errorBrowser.presentError(FileBrowserSessionError.transferUnavailable)
-          return [:]
-        }
         for var group in groups {
           group.allowsMove = allowsExternalMove
           itemsBySource[ObjectIdentifier(group.source)] = group
+        }
+        let names = itemsBySource.values.flatMap(\.items).map(\.name)
+        guard Set(names).count == names.count else {
+          target.errorBrowser.presentError(FileBrowserSessionError.transferUnavailable)
+          return [:]
         }
       } catch {
         target.errorBrowser.presentError(error)
         return [:]
       }
     }
-    if let destinationURL = target?.location.localURL {
-      let items = itemsBySource.values.flatMap(\.items)
-      guard !overlapsDropDestination(items, destinationURL: destinationURL) else { return [:] }
+    if let target, let destinationURL = target.location.localURL {
+      let items = itemsBySource.values
+        .filter { $0.isTemporary || $0.source.providerID != target.location.providerID }
+        .flatMap(\.items)
+      if !items.isEmpty, overlapsDropDestination(items, destinationURL: destinationURL) {
+        return [:]
+      }
     }
     trace?.recordResolution(
       sourceCandidateCount: sourceCandidates.reduce(0) { $0 + $1.1.count },
