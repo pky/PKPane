@@ -558,7 +558,7 @@ struct FinderDropTests {
     try #require(workspace.retryTransferJob(failed))
     _ = try await fixture.job(for: displayed, state: .completed)
     try #require(await waitUntil { reopened.lastCompletedTransfer != nil })
-    #expect(sources.allSatisfy(\.canRetryLastTransfer))
+    #expect(sources.allSatisfy { $0.canRetryLastTransfer })
 
     for index in reverseOrder ? [1, 0] : [0, 1] {
       let file = files[index]
