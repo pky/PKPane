@@ -22,4 +22,18 @@ jobs:
         with:
           persist-credentials: false
       - run: brew install xcodegen
+      # 画面の文言を日本語で確かめるテストがあるため、ランナーの表示言語をそろえる。
+      - run: |
+          defaults write -g AppleLanguages -array ja
+          defaults write -g AppleLocale ja_JP
       - run: ./scripts/check_all.sh --test
+      - name: 失敗したテストの理由を表示
+        if: failure()
+        run: |
+          for bundle in .derived-data/Logs/Test/*.xcresult; do
+            xcrun xcresulttool get test-results tests --path "$bundle" --compact |
+              jq -r '.. | objects
+                | select(.nodeType == "Failure Message"
+                  or ((.nodeType == "Test Case" or .nodeType == "Arguments") and .result == "Failed"))
+                | "\(.nodeType): \(.name)"'
+          done
