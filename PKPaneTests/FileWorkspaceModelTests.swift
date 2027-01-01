@@ -978,7 +978,7 @@ struct FileWorkspaceModelTests {
     print("PKPane性能計測: 1万件一覧の選択URL往復 \(Self.milliseconds(duration))ms")
     #expect(selectedURLs == [targetURL])
     #expect(browser.selectableItemsSnapshotBuildCount == 1)
-    #expect(duration < .milliseconds(16))
+    #expect(duration < .milliseconds(16), "実測 \(Self.milliseconds(duration))ms")
   }
 
   @Test("展開中の子項目を選択してコピーとペーストを実行できる")

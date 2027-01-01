@@ -2145,6 +2145,10 @@ final class FileWorkspaceModel {
               let outcome = undoAccumulator.record(completedUndo)
               if outcome.finished {
                 if let undos = outcome.entries {
+                  // 先に終わったグループの完了時に片付けられていても、取り消しの間は保持する。
+                  for browser in undos.flatMap({ [$0.source, $0.destination] }) {
+                    self.retiredBrowsers[ObjectIdentifier(browser)] = browser
+                  }
                   self.lastUndo = undos.count == 1 ? .transfer(undos[0]) : .transferGroup(undos)
                 }
                 if destination.currentLocation == destinationLocation,

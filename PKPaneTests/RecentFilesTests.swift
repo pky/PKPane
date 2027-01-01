@@ -273,8 +273,8 @@ struct RecentFilesTests {
     #expect(try Data(contentsOf: secondURL) == Data("second".utf8))
   }
 
-  @Test("別親2ファイルのrecentコピーを1回のUndoで宛先から消す")
-  func undoesAllRecentCopyGroupsTogether() async throws {
+  @Test("別親2ファイルのrecentコピーを1回のUndoで宛先から消す", arguments: [false, true])
+  func undoesAllRecentCopyGroupsTogether(firstGroupFinishesEarly: Bool) async throws {
     let root = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let first = root.appending(path: "A", directoryHint: .isDirectory)
@@ -299,9 +299,18 @@ struct RecentFilesTests {
     let destination = FileBrowserSession(
       provider: provider, initialLocation: FileLocation(localURL: destinationURL),
       transferQueue: queue)
+    let bookmarkCount = Mutex(0)
     let workspace = FileWorkspaceModel(
       initialBrowser: source,
-      recentSourceBookmarkReader: RecentSourceBookmarkReader(create: { _ in Data([1]) }))
+      recentSourceBookmarkReader: RecentSourceBookmarkReader(create: { _ in
+        let count = bookmarkCount.withLock { value in
+          value += 1
+          return value
+        }
+        // 2件目の準備が遅く、1件目のコピーが先に完了する状況を作る。
+        if firstGroupFinishesEarly, count == 2 { Thread.sleep(forTimeInterval: 0.5) }
+        return Data([1])
+      }))
     source.startRecentFiles(authorizedRoots: [root], accessLeases: [try makeLease(for: root)])
     await waitUntil { !source.isSearching && source.searchResults.count == 2 }
     workspace.activeTab.selectedItemURLs = [firstURL, secondURL]
@@ -480,6 +489,8 @@ struct RecentFilesTests {
         atPath: destinationURL.appending(path: "source.txt").path)
         && (!wasMove || !FileManager.default.fileExists(atPath: file.path))
     }
+    // クリップボードは、ファイルの移動後に届く完了通知で空になる。
+    await waitUntil { !wasMove || !workspace.canPasteItems(to: destination) }
     #expect(!wasMove || !workspace.canPasteItems(to: destination))
     #expect((await queue.allJobs()).count == 1)
   }
