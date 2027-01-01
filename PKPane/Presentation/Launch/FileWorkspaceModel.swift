@@ -1220,6 +1220,10 @@ final class FileWorkspaceModel {
     _ urls: [URL], transferQueue: TransferQueue
   ) throws -> [DroppedItems] {
     guard !urls.isEmpty else { return [] }
+    // ~/.ssh はアプリ固有の読み取り例外で読めるため、ドラッグ元が示すURLだけでは信用しない。
+    let sshPath = UserHomeDirectory.current.appending(path: ".ssh").pathComponents
+    guard !urls.contains(where: { $0.standardizedFileURL.pathComponents.starts(with: sshPath) })
+    else { throw FileBrowserSessionError.transferUnavailable }
     let provider = LocalFileProvider()
     // URLだけで権限を広げない。Sandboxで未許可の項目は通常の読取エラーとして扱う。
     let items = try urls.map { try provider.item(at: $0) }

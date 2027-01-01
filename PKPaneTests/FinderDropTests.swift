@@ -88,6 +88,18 @@ struct FinderDropTests {
     }
   }
 
+  @Test("ホームの .ssh 配下のURLは読まずに全件を拒否する")
+  func rejectsSSHDirectoryURLs() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let key = UserHomeDirectory.current.appending(path: ".ssh/pkpane-test-drop")
+    let urls = [fixture.external, key]
+    #expect(!fixture.workspace.transferDroppedItems(urls, to: .primary, copyForced: false))
+    #expect(fixture.browser.errorMessage != nil)
+    let destination = fixture.displayed.appending(path: fixture.external.lastPathComponent)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+  }
+
   @Test("フォルダを自分自身や配下に落としても中身を失わない", arguments: [false, true])
   func preservesFolder(droppingIntoChild: Bool) async throws {
     let fixture = try await Fixture()
