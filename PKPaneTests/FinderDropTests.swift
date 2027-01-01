@@ -160,6 +160,9 @@ struct FinderDropTests {
       } catch { failed = true }
       #expect(failed != readable)
       #expect(received.isEmpty != readable)
+      let handle = try FileHandle(forReadingFrom: item.url)
+      defer { try? handle.close() }
+      #expect(granted.linkLeadsToSSH(openedFile: handle.fileDescriptor) != readable)
     }
   }
 

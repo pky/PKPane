@@ -1866,10 +1866,10 @@ final class FileWorkspaceModel {
     var itemsBySource: DroppedItemsBySource = [:]
     var externalURLs: [URL] = []
     for url in urls {
-      guard
+      // 他のアプリからのドラッグは、表示中の項目と同じURLでも許可を確かめる転送元を使う。
+      guard !ExternalDropPolicy.isFromAnotherApp || target == nil,
         let (source, sourceItems) = sourceCandidates.first(where: { $0.1.item(for: url) != nil }),
-        let item = sourceItems.item(for: url),
-        !ExternalDropPolicy.isFromAnotherApp || externalAccessPolicy.allows(url)
+        let item = sourceItems.item(for: url)
       else {
         guard target != nil else { continue }
         guard destination?.selectableItemsSnapshot.item(for: url) == nil else { return [:] }

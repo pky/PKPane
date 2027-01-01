@@ -36,10 +36,22 @@ struct ExternalFileAccessPolicy: Sendable {
 
   /// 開いたファイルの実際の場所で判定する。確認後にリンクが差し替えられても、読む対象と一致する。
   func allows(openedFile descriptor: Int32) -> Bool {
+    guard let url = Self.url(ofOpenedFile: descriptor) else { return false }
+    return allows(url)
+  }
+
+  /// リンクを開いた先が ~/.ssh の中か。利用者はフォルダの中のリンクに気づけないため、
+  /// PKPane の中から始めた転送でもリンク経由では中身を読まない。
+  func linkLeadsToSSH(openedFile descriptor: Int32) -> Bool {
+    guard let url = Self.url(ofOpenedFile: descriptor) else { return true }
+    let ssh = Place(path: Self.resolvedPath(homeDirectory.appending(path: ".ssh").path))
+    return Self.places(from: Self.resolvedPath(url.path)).contains(where: ssh.isSame)
+  }
+
+  private static func url(ofOpenedFile descriptor: Int32) -> URL? {
     var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return false }
-    return allows(
-      URL(fileURLWithFileSystemRepresentation: buffer, isDirectory: false, relativeTo: nil))
+    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
+    return URL(fileURLWithFileSystemRepresentation: buffer, isDirectory: false, relativeTo: nil)
   }
 
   private static func resolvedPath(_ path: String) -> String {

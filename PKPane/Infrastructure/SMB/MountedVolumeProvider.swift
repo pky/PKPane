@@ -528,6 +528,11 @@ extension MountedVolumeProvider: FileStreamTransferProvider {
     try requireAvailable(item.url)
     let handle = try FileHandle(forReadingFrom: item.url)
     defer { try? handle.close() }
+    // マウント越しのリンクは、このMacのパスとして解決される。
+    guard
+      !item.isSymbolicLink
+        || !ExternalFileAccessPolicy().linkLeadsToSSH(openedFile: handle.fileDescriptor)
+    else { throw CocoaError(.fileReadNoPermission) }
     while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
       try Task.checkCancellation()
       try await yield(chunk)

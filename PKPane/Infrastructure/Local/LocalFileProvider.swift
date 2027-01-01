@@ -271,6 +271,7 @@ struct LocalFileProvider {
           suffix: ".pkpane-move-" + UUID().uuidString))
       do {
         try crossVolumeMoveCopy(url, temporaryURL, isCancelled)
+        try checkExternalAccess(to: url)
         // データを複製してから元を消す経路のため、元の削除前に複製結果を検証する。
         // ディレクトリはCancellableFileCopierが内部で再帰処理し、単純なサイズ比較が
         // 成立しないため対象外。シンボリックリンクもリンク自体が複製対象で、statの
@@ -1127,7 +1128,10 @@ extension LocalFileProvider: FileStreamTransferProvider {
       let handle = try FileHandle(forReadingFrom: item.url)
       defer { try? handle.close() }
       // フォルダの中にあるリンクの先も、ここで確かめる。
-      guard externalAccessPolicy?.allows(openedFile: handle.fileDescriptor) != false else {
+      guard externalAccessPolicy?.allows(openedFile: handle.fileDescriptor) != false,
+        !item.isSymbolicLink
+          || !ExternalFileAccessPolicy().linkLeadsToSSH(openedFile: handle.fileDescriptor)
+      else {
         throw CocoaError(.fileReadNoPermission)
       }
       while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
