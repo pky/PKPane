@@ -168,9 +168,13 @@ struct LocalFileProvider {
     )
     return try urls.map { url in
       // contentsOfDirectoryは/varを/private/varに変えて返す。contentsStreamと同じ表記にそろえる。
-      let listedURL = directoryURL.appending(
-        path: url.lastPathComponent,
-        directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
+      // 名前を取れない項目は、親フォルダを指すURLにならないよう元のURLのまま使う。
+      let name = url.lastPathComponent
+      let listedURL =
+        name.isEmpty
+        ? url
+        : directoryURL.appending(
+          path: name, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
       return try item(
         at: url, listedAs: listedURL, providerID: providerID, includingDetailMetadata: false)
     }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
