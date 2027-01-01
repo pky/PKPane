@@ -3442,6 +3442,27 @@ final class FileBrowserSession {
     canRetryLastTransfer && failedTransferJobID == jobID
   }
 
+  /// 保持している転送先が、ジョブに記録した転送先と同じ場所を指しているときだけ再試行できる。
+  func canRetryTransfer(_ job: TransferJob) -> Bool {
+    guard canRetryTransfer(job.id), let destination = failedTransfer?.destination else {
+      return false
+    }
+    return destination.providerID == job.destinationProviderID
+      && destination.currentLocation.representsSameDirectory(as: job.destination)
+  }
+
+  func holdsPausedTransfer(_ jobID: UUID) -> Bool {
+    activeTransfers[jobID] != nil || pausedTransfers[jobID] != nil
+  }
+
+  /// 一時停止中の転送先が、ジョブに記録した転送先と同じ場所を指しているときだけ再開できる。
+  func canResumeTransfer(_ job: TransferJob) -> Bool {
+    guard let destination = (activeTransfers[job.id] ?? pausedTransfers[job.id])?.destination
+    else { return false }
+    return destination.providerID == job.destinationProviderID
+      && destination.currentLocation.representsSameDirectory(as: job.destination)
+  }
+
   func retryLastTransfer() {
     guard let failedTransfer else { return }
     self.failedTransfer = nil

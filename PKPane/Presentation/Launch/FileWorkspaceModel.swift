@@ -423,6 +423,12 @@ final class FileWorkspaceModel {
   @discardableResult
   func retryTransferJob(_ job: TransferJob) -> Bool {
     if let source = retiredBrowsers.values.first(where: { $0.canRetryTransfer(job.id) }) {
+      // 転送先のペインが移動済みなら、ほかの経路へ流さず元の場所へ戻すよう案内する。
+      guard source.canRetryTransfer(job) else {
+        tab(for: activePane)?.browser.presentError(
+          FileBrowserSessionError.transferResumeUnavailable)
+        return false
+      }
       source.retryLastTransfer()
       return true
     }
@@ -475,7 +481,14 @@ final class FileWorkspaceModel {
   @discardableResult
   func resumeTransferJob(_ job: TransferJob) -> Bool {
     guard job.state == .paused else { return false }
-    if retiredBrowsers.values.contains(where: { $0.resumeTransfer(job.id) }) { return true }
+    if let source = retiredBrowsers.values.first(where: { $0.holdsPausedTransfer(job.id) }) {
+      guard source.canResumeTransfer(job), source.resumeTransfer(job.id) else {
+        tab(for: activePane)?.browser.presentError(
+          FileBrowserSessionError.transferResumeUnavailable)
+        return false
+      }
+      return true
+    }
     guard let primary = tab(for: .primary)?.browser,
       let secondary = tab(for: .secondary)?.browser
     else {

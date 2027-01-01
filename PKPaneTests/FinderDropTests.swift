@@ -654,6 +654,43 @@ struct FinderDropTests {
     }
   }
 
+  @Test("転送先のペインが別のフォルダへ移ったあとは元の転送先への再試行を受け付けない")
+  func rejectsRetryAfterDestinationNavigated() async throws {
+    let queue = TransferQueue.isolatedForTesting()
+    let retryGate = AsyncStream<Void>.makeStream()
+    let otherGate = AsyncStream<Void>.makeStream()
+    let provider = RetryProvider(
+      failsAgain: false, retryGate: retryGate.stream, otherGate: otherGate.stream)
+    let source = FileBrowserSession(
+      provider: provider,
+      initialLocation: FileLocation(remotePath: "./source", providerID: provider.id),
+      transferQueue: queue)
+    let destination = FileBrowserSession(
+      provider: provider,
+      initialLocation: FileLocation(remotePath: "./destination", providerID: provider.id),
+      transferQueue: queue)
+    defer {
+      retryGate.continuation.finish()
+      otherGate.continuation.finish()
+      source.invalidate()
+      destination.invalidate()
+    }
+    let folder = FileItem(
+      remotePath: "./source/folder", url: URL(filePath: "/folder"), providerID: provider.id,
+      isDirectory: true)
+    source.copy([folder], to: destination)
+    try #require(await waitUntil { await queue.allJobs().first?.state == .failed })
+    let failed = try #require(await queue.allJobs().first)
+    try #require(
+      await waitUntil { source.canRetryTransfer(failed.id) && !destination.isTransferring })
+    #expect(source.canRetryTransfer(failed))
+
+    destination.open(location: FileLocation(remotePath: "./elsewhere", providerID: provider.id))
+    try #require(
+      await waitUntil { destination.currentLocation.remotePath == "./elsewhere" })
+    #expect(!source.canRetryTransfer(failed))
+  }
+
   private actor RetryProvider: FileBrowserTransferProvider {
     nonisolated let id = FileProviderID(rawValue: "retry")
     nonisolated let connectionID: FileProviderConnectionID? = nil
