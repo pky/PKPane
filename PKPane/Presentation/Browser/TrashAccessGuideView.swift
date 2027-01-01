@@ -23,13 +23,9 @@ struct TrashAccessGuideView: View {
           ))
     } actions: {
       Button(String(localized: "ゴミ箱を選択…")) {
-        guard let folderSelection else { return }
-        let previousError = folderSelection.errorMessage
-        if folderSelection.authorizeTrash() {
+        if folderSelection?.authorizeTrash(onFailure: { failureMessage = $0 }) == true {
           failureMessage = nil
           retry()
-        } else if folderSelection.errorMessage != previousError {
-          failureMessage = folderSelection.errorMessage
         }
       }
       .buttonStyle(.borderedProminent)

@@ -289,31 +289,30 @@ final class FolderSelectionModel {
 
   /// ゴミ箱はホームの許可では読めないため、フォルダ自体を選んでもらい、その許可を保存する。
   @discardableResult
-  func authorizeTrash() -> Bool {
+  func authorizeTrash(onFailure: (String) -> Void = { _ in }) -> Bool {
     let trash = homeDirectory.appending(path: ".Trash", directoryHint: .isDirectory)
     guard let selected = folderAuthorizationProvider(trash)?.standardizedFileURL else {
       return false
     }
+    func fail(_ message: String) -> Bool {
+      errorMessage = message
+      onFailure(message)
+      return false
+    }
     guard isTrash(selected) else {
-      errorMessage = String(localized: "ゴミ箱のフォルダを選択してください。")
-      return false
+      return fail(String(localized: "ゴミ箱のフォルダを選択してください。"))
     }
-    do {
-      let lease = try WorkspaceBookmarkAccessLease(url: selected, manager: accessManager)
-      guard accessManager.isReadableDirectory(at: selected) else {
-        errorMessage = String(
-          localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。")
-        return false
-      }
-      grantedFolderLeases.removeAll { isTrash($0.rootURL) }
-      grantedFolderLeases.append(lease)
-      saveGrant(selected)
-      errorMessage = nil
-      return true
-    } catch {
-      errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
-      return false
+    guard let lease = try? WorkspaceBookmarkAccessLease(url: selected, manager: accessManager),
+      accessManager.isReadableDirectory(at: selected)
+    else {
+      return fail(
+        String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。"))
     }
+    grantedFolderLeases.removeAll { isTrash($0.rootURL) }
+    grantedFolderLeases.append(lease)
+    saveGrant(selected)
+    errorMessage = nil
+    return true
   }
 
   private func isTrash(_ url: URL) -> Bool {
