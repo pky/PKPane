@@ -108,6 +108,7 @@ struct LocalFileProvider {
 
   func item(
     at url: URL,
+    listedAs listedURL: URL? = nil,
     providerID: FileProviderID? = nil,
     includingListMetadata: Bool = true,
     includingDetailMetadata: Bool = true
@@ -137,7 +138,8 @@ struct LocalFileProvider {
     }
     let isSymbolicLink = includingListMetadata && (values.isSymbolicLink ?? false)
     return FileItem(
-      url: url, providerID: providerID ?? id, isDirectory: values.isDirectory ?? false,
+      url: listedURL ?? url, providerID: providerID ?? id,
+      isDirectory: values.isDirectory ?? false,
       isSymbolicLink: isSymbolicLink,
       isAliasFile: includingListMetadata && !isSymbolicLink && (values.isAliasFile ?? false),
       size: includingListMetadata ? values.fileSize.map(Int64.init) : nil,
@@ -165,7 +167,12 @@ struct LocalFileProvider {
       options: options
     )
     return try urls.map { url in
-      try item(at: url, providerID: providerID, includingDetailMetadata: false)
+      // contentsOfDirectoryは/varを/private/varに変えて返す。contentsStreamと同じ表記にそろえる。
+      let listedURL = directoryURL.appending(
+        path: url.lastPathComponent,
+        directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
+      return try item(
+        at: url, listedAs: listedURL, providerID: providerID, includingDetailMetadata: false)
     }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 

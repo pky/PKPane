@@ -67,29 +67,8 @@ struct FileBrowserColumnState: Equatable, Sendable {
   mutating func setItems(_ items: [FileItem], at location: FileLocation) {
     guard let index = columns.firstIndex(where: { $0.location == location }) else { return }
     guard columns[index].items != items else { return }
-    columns[index].selectedItemURLs = Self.selection(
-      columns[index].selectedItemURLs, movedFrom: columns[index].items, to: items)
     columns[index].items = items
     columns[index].itemsRevision &+= 1
-  }
-
-  /// 同じ項目でもURLの表記(/varと/private/var)は取得方法で変わるため、
-  /// 差し替え後の項目のURLへ選択を移す。差し替え後にない項目の選択はそのまま残す。
-  private static func selection(
-    _ selectedURLs: Set<URL>, movedFrom oldItems: [FileItem], to newItems: [FileItem]
-  ) -> Set<URL> {
-    guard !selectedURLs.isEmpty else { return selectedURLs }
-    let selectedURLByLocation = Dictionary(
-      oldItems.lazy.filter { selectedURLs.contains($0.url) }.map { ($0.location, $0.url) },
-      uniquingKeysWith: { first, _ in first })
-    guard !selectedURLByLocation.isEmpty else { return selectedURLs }
-    var movedURLs = selectedURLs
-    for item in newItems {
-      guard let oldURL = selectedURLByLocation[item.location], oldURL != item.url else { continue }
-      movedURLs.remove(oldURL)
-      movedURLs.insert(item.url)
-    }
-    return movedURLs
   }
 
   mutating func finishLoading(at location: FileLocation) {
