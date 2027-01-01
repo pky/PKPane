@@ -3421,7 +3421,7 @@ final class FileBrowserSession {
     listingErrorCategory = classified.category
   }
 
-  /// ゴミ箱はフォルダの許可では読めず、フルディスクアクセスが要る。
+  /// ゴミ箱はホームの許可では読めず、ゴミ箱自体の選択かフルディスクアクセスが要る。
   var needsFullDiskAccessForTrash: Bool {
     listingErrorCategory == .accessDenied && providerID == .local
       && currentLocation.localURL.map { UserHomeDirectory.isTrash($0) } == true
