@@ -226,6 +226,113 @@ struct FolderSelectionModelAuthorizationTests {
     #expect(model.accessRootURL == fixture.home)
   }
 
+  @Test("ゴミ箱の許可はホーム許可の有無にかかわらず独立して保存し表示先を保って復元する")
+  func restoresIndependentTrashAuthorization() {
+    for hasHomeGrant in [false, true] {
+      let fixture = makeFixture()
+      defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+      fixture.codec.canCreate = true
+      let trash = fixture.home.appending(path: ".Trash", directoryHint: .isDirectory)
+      let selected = fixture.home.appending(path: "Documents")
+      let selection = Data(selected.path.utf8)
+      fixture.defaults.set(selection, forKey: "selected-folder-bookmark")
+      let homeGrant = hasHomeGrant ? Data(fixture.home.path.utf8) : nil
+      fixture.defaults.set(homeGrant, forKey: "home-folder-bookmark")
+
+      var activePaths: Set<String> = []
+      func makeManager() -> FolderBookmarkAccessManager {
+        FolderBookmarkAccessManager(
+          startAccess: { url in
+            activePaths.insert(url.path)
+            return true
+          }, stopAccess: { activePaths.remove($0.path) },
+          isSandboxed: { true }, canReadDirectory: { activePaths.contains($0.path) })
+      }
+
+      var requests: [URL] = []
+      let model = makeModel(
+        fixture, accessManager: makeManager(), isGranted: { false },
+        authorize: { requested in
+          requests.append(requested)
+          return trash
+        })
+      model.restoreSavedFolder()
+      #expect(model.selectedFolderURL == selected)
+      #expect(activePaths.contains(fixture.home.path) == hasHomeGrant)
+      #expect(!activePaths.contains(trash.path))
+
+      #expect(model.authorizeTrash())
+      #expect(requests == [trash])
+      #expect(activePaths.contains(trash.path))
+      #expect(model.selectedFolderURL == selected)
+      #expect(fixture.defaults.data(forKey: "selected-folder-bookmark") == selection)
+      #expect(fixture.defaults.data(forKey: "home-folder-bookmark") == homeGrant)
+      let grants = FolderReadGrantRepository(defaults: fixture.defaults, codec: fixture.codec)
+      #expect(grants.load().map(\.url.path) == [trash.path])
+      #expect(!model.authorizedRecentFileRoots().map(\.path).contains(trash.path))
+
+      // 再起動後は保存済みブックマークからゴミ箱自体のスコープを開始する。
+      activePaths.removeAll()
+      let restarted = makeModel(
+        fixture, accessManager: makeManager(), isGranted: { false },
+        authorize: { _ in
+          Issue.record("復元時にゴミ箱の許可を再要求してはいけません")
+          return nil
+        })
+      restarted.restoreSavedFolder()
+      #expect(activePaths.contains(trash.path))
+      #expect(activePaths.contains(fixture.home.path) == hasHomeGrant)
+      #expect(restarted.selectedFolderURL == selected)
+      #expect(!restarted.authorizedRecentFileRoots().map(\.path).contains(trash.path))
+    }
+  }
+
+  @Test("ゴミ箱の誤選択はエラーを設定し取り消しは前のエラーを保つ")
+  func rejectsOtherFoldersAndPreservesStateOnTrashCancellation() throws {
+    let fixture = makeFixture()
+    defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+    fixture.codec.canCreate = true
+    let trash = fixture.home.appending(path: ".Trash", directoryHint: .isDirectory)
+    let selected = fixture.home.appending(path: "Documents")
+    fixture.defaults.set(Data(selected.path.utf8), forKey: "selected-folder-bookmark")
+    var choice: URL?
+    let model = makeModel(
+      fixture, isGranted: { true },
+      authorize: { requested in
+        #expect(requested == trash)
+        return choice
+      })
+    model.restoreSavedFolder()
+    let saved = try #require(fixture.defaults.persistentDomain(forName: fixture.suite))
+    let roots = model.authorizedRecentFileRoots()
+    #expect(model.selectedFolderURL == selected)
+    #expect(model.errorMessage == nil)
+
+    func checkUnchangedState() throws {
+      #expect(model.selectedFolderURL == selected)
+      #expect(model.authorizedRecentFileRoots() == roots)
+      let current = try #require(fixture.defaults.persistentDomain(forName: fixture.suite))
+      #expect((saved as NSDictionary).isEqual(to: current))
+    }
+
+    #expect(!model.authorizeTrash())
+    #expect(model.errorMessage == nil)
+    try checkUnchangedState()
+
+    for folder in [fixture.home, fixture.home.appending(path: "Other")] {
+      choice = folder
+      #expect(!model.authorizeTrash())
+      let message = try #require(model.errorMessage)
+      #expect(!message.isEmpty)
+      try checkUnchangedState()
+
+      choice = nil
+      #expect(!model.authorizeTrash())
+      #expect(model.errorMessage == message)
+      try checkUnchangedState()
+    }
+  }
+
   @Test("前版のホーム選択ブックマークは起動案内なしで専用保存先へ移行する")
   func migratesPreviouslySelectedHomeAuthorization() {
     let fixture = makeFixture()
@@ -1147,7 +1254,10 @@ struct FolderSelectionModelAuthorizationTests {
         ?? FolderBookmarkAccessManager(
           startAccess: { _ in isGranted() }, stopAccess: { _ in },
           isSandboxed: { true }, canReadDirectory: { _ in isGranted() }),
-      defaults: fixture.defaults, homeDirectory: fixture.home,
+      defaults: fixture.defaults,
+      cloudStorageURL: fixture.home.appending(
+        path: "Library/CloudStorage", directoryHint: .isDirectory),
+      homeDirectory: fixture.home,
       volumesDirectory: volumesDirectory
         ?? FileManager.default.temporaryDirectory.appending(path: fixture.suite),
       folderAuthorizationProvider: authorize)
