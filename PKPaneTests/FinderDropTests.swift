@@ -100,6 +100,47 @@ struct FinderDropTests {
     #expect(!FileManager.default.fileExists(atPath: destination.path))
   }
 
+  @Test("読み取り例外のフォルダは別の表記のURLでも見分け、書き込み許可のあるクラウドの項目だけ受け付ける")
+  func checksExternalFileAccess() throws {
+    let manager = FileManager.default
+    let home = manager.temporaryDirectory.appending(
+      path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? manager.removeItem(at: home) }
+    let ssh = home.appending(path: ".ssh", directoryHint: .isDirectory)
+    let cloud = home.appending(path: "Library/CloudStorage/Drive", directoryHint: .isDirectory)
+    let documents = home.appending(path: "Documents", directoryHint: .isDirectory)
+    for directory in [ssh, cloud, documents] {
+      try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+      try Data("内容".utf8).write(to: directory.appending(path: "item.txt"))
+    }
+    let link = documents.appending(path: "link")
+    try manager.createSymbolicLink(at: link, withDestinationURL: ssh)
+    var info = stat()
+    try #require(stat(ssh.appending(path: "item.txt").path, &info) == 0)
+    let realHome = try #require(realpath(home.path, nil))
+    defer { free(realHome) }
+    let realPath = String(cString: realHome)
+    let firmlink = "/System/Volumes/Data\(realPath)"
+    try #require(manager.fileExists(atPath: "\(firmlink)/.ssh/item.txt"))
+
+    let readOnly = ExternalFileAccessPolicy(homeDirectory: home, isWritable: { _ in false })
+    let granted = ExternalFileAccessPolicy(homeDirectory: home, isWritable: { _ in true })
+    let rejected = [
+      "\(home.path)/.ssh/item.txt", "\(home.path)/.ssh", "\(home.path)/.ssh/missing.txt",
+      "\(firmlink)/.ssh/item.txt", "\(link.path)/item.txt", link.path,
+      "\(home.path)/Documents/../.ssh/item.txt", "/.vol/\(info.st_dev)/\(info.st_ino)",
+      "/.nofollow\(realPath)/.ssh/item.txt",
+    ]
+    for path in rejected {
+      #expect(!granted.allows(URL(filePath: path)), "\(path)")
+    }
+    for path in ["\(cloud.path)/item.txt", "\(firmlink)/Library/CloudStorage/Drive/item.txt"] {
+      #expect(!readOnly.allows(URL(filePath: path)), "\(path)")
+      #expect(granted.allows(URL(filePath: path)), "\(path)")
+    }
+    #expect(readOnly.allows(documents.appending(path: "item.txt")))
+  }
+
   @Test("フォルダを自分自身や配下に落としても中身を失わない", arguments: [false, true])
   func preservesFolder(droppingIntoChild: Bool) async throws {
     let fixture = try await Fixture()
