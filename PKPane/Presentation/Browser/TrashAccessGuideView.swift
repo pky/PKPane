@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// macOSの保護でゴミ箱を読めないときに、許可を与える設定画面へ案内する。
+/// macOSの保護でゴミ箱を読めないときに、フォルダの選択で許可を得る。
 struct TrashAccessGuideView: View {
   static let settingsURL = URL(
     string:
@@ -8,6 +8,7 @@ struct TrashAccessGuideView: View {
 
   let retry: () -> Void
   @Environment(\.openURL) private var openURL
+  @Environment(FolderSelectionModel.self) private var folderSelection: FolderSelectionModel?
 
   var body: some View {
     ContentUnavailableView {
@@ -16,14 +17,16 @@ struct TrashAccessGuideView: View {
       Text(
         String(
           localized:
-            "「フルディスクアクセス」でPKPaneをオンにして、PKPaneを開き直してください。すでにオンのときは、一覧から削除して追加し直してください。"
+            "ゴミ箱のフォルダを選ぶと開けます。開けないときは、「フルディスクアクセス」でPKPaneをオンにしてください。"
         ))
     } actions: {
+      Button(String(localized: "ゴミ箱を選択…")) {
+        if folderSelection?.authorizeTrash() == true { retry() }
+      }
+      .buttonStyle(.borderedProminent)
       Button(String(localized: "システム設定を開く")) {
         if let url = Self.settingsURL { openURL(url) }
       }
-      .buttonStyle(.borderedProminent)
-      Button("再試行", action: retry)
     }
     .accessibilityIdentifier("provider-browser-trash-access-guide")
   }

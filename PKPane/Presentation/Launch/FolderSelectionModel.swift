@@ -282,6 +282,34 @@ final class FolderSelectionModel {
     }
   }
 
+  /// ゴミ箱はホームの許可では読めないため、フォルダ自体を選んでもらい、その許可を保存する。
+  @discardableResult
+  func authorizeTrash() -> Bool {
+    let trash = homeDirectory.appending(path: ".Trash", directoryHint: .isDirectory)
+    guard let selected = folderAuthorizationProvider(trash)?.standardizedFileURL else {
+      return false
+    }
+    guard isTrash(selected) else {
+      errorMessage = String(localized: "ゴミ箱のフォルダを選択してください。")
+      return false
+    }
+    do {
+      let lease = try WorkspaceBookmarkAccessLease(url: selected, manager: accessManager)
+      grantedFolderLeases.removeAll { isTrash($0.rootURL) }
+      grantedFolderLeases.append(lease)
+      try grantRepository.save(selected)
+      errorMessage = nil
+      return true
+    } catch {
+      errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
+      return false
+    }
+  }
+
+  private func isTrash(_ url: URL) -> Bool {
+    UserHomeDirectory.isTrash(url, home: homeDirectory)
+  }
+
   private func grantedRoot(covering url: URL) -> URL? {
     grantedFolderLeases.map(\.rootURL)
       .filter { isWithin(url, root: $0) }
@@ -600,7 +628,7 @@ final class FolderSelectionModel {
     var roots = [URL]()
     if homeAccessLease != nil { roots.append(homeDirectory) }
     if volumesAccessLease != nil { roots.append(volumesDirectory) }
-    roots.append(contentsOf: grantedFolderLeases.map(\.rootURL))
+    roots.append(contentsOf: grantedFolderLeases.map(\.rootURL).filter { !isTrash($0) })
     if let accessRootURL { roots.append(accessRootURL) }
     var seen = Set<String>()
     return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
@@ -717,6 +745,9 @@ final class FolderSelectionModel {
     panel.prompt = String(localized: "アクセスを許可")
     if targetURL.standardizedFileURL.path == UserHomeDirectory.current.path {
       panel.message = String(localized: "ホームフォルダ内の項目を開くため、アクセスを許可してください。")
+    } else if UserHomeDirectory.isTrash(targetURL) {
+      panel.showsHiddenFiles = true
+      panel.message = String(localized: "ゴミ箱を開くため、このまま「アクセスを許可」を押してください。")
     } else if targetURL.standardizedFileURL.path == "/Volumes" {
       panel.message = String(
         localized: "外付けディスクとネットワーク共有を開くため、「Volumes」フォルダへのアクセスを許可してください。")

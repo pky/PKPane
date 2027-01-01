@@ -191,7 +191,10 @@
 "候補" = "Suggestions";
 "フォルダへのアクセスを許可…" = "Allow Folder Access…";
 "ゴミ箱を開くには許可が必要です" = "Permission Needed to Open the Trash";
-"「フルディスクアクセス」でPKPaneをオンにして、PKPaneを開き直してください。すでにオンのときは、一覧から削除して追加し直してください。" = "Turn on PKPane under Full Disk Access, then reopen PKPane. If it is already on, remove PKPane from the list and add it again.";
+"ゴミ箱のフォルダを選ぶと開けます。開けないときは、「フルディスクアクセス」でPKPaneをオンにしてください。" = "Choose the Trash folder to open it. If it still doesn’t open, turn on PKPane under Full Disk Access.";
+"ゴミ箱を選択…" = "Choose Trash…";
+"ゴミ箱のフォルダを選択してください。" = "Choose the Trash folder.";
+"ゴミ箱を開くため、このまま「アクセスを許可」を押してください。" = "To open the Trash, click Allow Access without changing the folder.";
 "パスまたはフォルダ名" = "Path or Folder Name";
 "置換する文字" = "Find";
 "置換後の文字" = "Replace With";

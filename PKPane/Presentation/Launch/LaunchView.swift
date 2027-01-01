@@ -134,7 +134,9 @@ struct LaunchView: View {
           requestFolderAccess: {
             folderSelection.chooseFolder(onSelected: openLocalBrowser)
           },
-          onLocationChanged: handleProviderBrowserLocationChanged)
+          onLocationChanged: handleProviderBrowserLocationChanged
+        )
+        .environment(folderSelection)
       } else {
         localBrowserDetail(content: displayedContent)
       }
