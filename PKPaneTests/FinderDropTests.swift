@@ -101,7 +101,7 @@ struct FinderDropTests {
   }
 
   @Test("読み取り例外のフォルダは別の表記のURLでも見分け、書き込み許可のあるクラウドの項目だけ受け付ける")
-  func checksExternalFileAccess() throws {
+  func checksExternalFileAccess() async throws {
     let manager = FileManager.default
     let home = manager.temporaryDirectory.appending(
       path: UUID().uuidString, directoryHint: .isDirectory)
@@ -129,7 +129,8 @@ struct FinderDropTests {
       "\(home.path)/.ssh/item.txt", "\(home.path)/.ssh", "\(home.path)/.ssh/missing.txt",
       "\(firmlink)/.ssh/item.txt", "\(link.path)/item.txt", link.path,
       "\(home.path)/Documents/../.ssh/item.txt", "/.vol/\(info.st_dev)/\(info.st_ino)",
-      "/.nofollow\(realPath)/.ssh/item.txt",
+      "/.nofollow\(realPath)/.ssh/item.txt", home.path, firmlink,
+      home.appending(path: "Library").path,
     ]
     for path in rejected {
       #expect(!granted.allows(URL(filePath: path)), "\(path)")
@@ -139,6 +140,50 @@ struct FinderDropTests {
       #expect(granted.allows(URL(filePath: path)), "\(path)")
     }
     #expect(readOnly.allows(documents.appending(path: "item.txt")))
+    let folderGrant = ExternalFileAccessPolicy(
+      homeDirectory: home, isWritable: { $0.hasSuffix("/CloudStorage/Drive") })
+    #expect(folderGrant.allows(cloud.appending(path: "item.txt")))
+
+    // 落としたフォルダの中にあるリンクから .ssh の中身を読まない。
+    let fileLink = documents.appending(path: "key-link")
+    try manager.createSymbolicLink(
+      at: fileLink, withDestinationURL: ssh.appending(path: "item.txt"))
+    let provider = LocalFileProvider(externalAccessPolicy: granted)
+    for (name, readable) in [("item.txt", true), ("key-link", false)] {
+      let item = FileItem(url: documents.appending(path: name), isDirectory: false)
+      var received = Data()
+      var failed = false
+      do {
+        for try await chunk in provider.fileChunks(for: item, chunkSize: 1024) {
+          received.append(chunk)
+        }
+      } catch { failed = true }
+      #expect(failed != readable)
+      #expect(received.isEmpty != readable)
+    }
+  }
+
+  @Test("ほかのアプリが示した実在する .ssh の項目は、タブで表示中でも転送しない", arguments: [false, true])
+  func rejectsExistingSSHItem(displayed: Bool) async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let ssh = fixture.root.appending(path: ".ssh", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: false)
+    let file = ssh.appending(path: "item.txt")
+    try fixture.content.write(to: file)
+    let workspace = fixture.workspace
+    workspace.externalAccessPolicy = ExternalFileAccessPolicy(homeDirectory: fixture.root)
+    if displayed {
+      let secondary = try #require(workspace.tab(for: .secondary)?.browser)
+      secondary.open(location: FileLocation(localURL: ssh))
+      try #require(await waitUntil { secondary.items.contains { $0.url == file } })
+    }
+    let accepted = ExternalDropPolicy.$isFromAnotherApp.withValue(true) {
+      workspace.transferDroppedItems([file], to: .primary, copyForced: true)
+    }
+    #expect(!accepted)
+    #expect(fixture.browser.errorMessage != nil)
+    await fixture.checkNoTransfer()
   }
 
   @Test("フォルダを自分自身や配下に落としても中身を失わない", arguments: [false, true])

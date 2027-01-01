@@ -1,46 +1,45 @@
 import Foundation
 
-/// 他のアプリがドラッグやペーストで示したURLを、転送元として受け付けるかを決める。
+/// 他のアプリがドラッグやペーストで示したURLを、転送元として読んでよいかを決める。
 /// アプリ固有の読み取り例外（~/.ssh と ~/Library/CloudStorage）の中は、URLを示されただけでも
 /// 読めてしまうため、利用者の許可を伴うかを別に確かめる。
-struct ExternalFileAccessPolicy {
+struct ExternalFileAccessPolicy: Sendable {
   var homeDirectory = UserHomeDirectory.current
   /// Sandbox の許可も反映する書き込み判定。読み取り例外だけの場所では false になる。
-  var isWritable: (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
+  var isWritable: @Sendable (String) -> Bool = {
+    FileManager.default.isWritableFile(atPath: $0)
+  }
 
   func allows(_ url: URL) -> Bool {
     guard url.isFileURL, !url.pathComponents.contains("..") else { return false }
-    let ancestors = Self.ancestors(of: url)
+    let canonical =
+      (try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? url.path
+    let places = Self.places(from: Self.resolvedPath(canonical))
     // /.vol や /.nofollow のような、実際の場所を隠す特殊なパスは受け付けない。
-    guard let path = ancestors.first, ancestors.last(where: { $0 != "/" })?.hasPrefix("/.") != true
+    guard let item = places.first,
+      places.last(where: { $0.path != "/" })?.path.hasPrefix("/.") != true
     else { return false }
-    if contains(ancestors, directory: ".ssh") { return false }
-    if contains(ancestors, directory: "Library/CloudStorage") { return isWritable(path) }
+
+    for directory in [".ssh", "Library/CloudStorage"] {
+      let protected = Self.places(
+        from: Self.resolvedPath(homeDirectory.appending(path: directory).path))
+      // 例外の場所を含む親フォルダごと渡されると、中身まで読めてしまう。
+      if protected.dropFirst().contains(where: item.isSame) { return false }
+      guard let root = protected.first, let depth = places.firstIndex(where: root.isSame)
+      else { continue }
+      // 許可はフォルダ単位で付くため、項目自体が読み取り専用でも親への許可で判断する。
+      guard directory != ".ssh", places[...depth].contains(where: { isWritable($0.path) })
+      else { return false }
+    }
     return true
   }
 
-  private func contains(_ ancestors: [String], directory: String) -> Bool {
-    let root = homeDirectory.appending(path: directory).path
-    let resolvedRoot = Self.resolvedPath(root)
-    let identity = FileIdentity(path: root)
-    return ancestors.contains { path in
-      path.caseInsensitiveCompare(root) == .orderedSame
-        || path.caseInsensitiveCompare(resolvedRoot) == .orderedSame
-        || (identity != nil && FileIdentity(path: path) == identity)
-    }
-  }
-
-  /// シンボリックリンクを解決したパスと、その親を "/" まで並べる。
-  private static func ancestors(of url: URL) -> [String] {
-    let canonical =
-      (try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? url.path
-    var path = resolvedPath(canonical)
-    var result = [path]
-    while path != "/", !path.isEmpty {
-      path = (path as NSString).deletingLastPathComponent
-      result.append(path)
-    }
-    return result
+  /// 開いたファイルの実際の場所で判定する。確認後にリンクが差し替えられても、読む対象と一致する。
+  func allows(openedFile descriptor: Int32) -> Bool {
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return false }
+    return allows(
+      URL(fileURLWithFileSystemRepresentation: buffer, isDirectory: false, relativeTo: nil))
   }
 
   private static func resolvedPath(_ path: String) -> String {
@@ -52,16 +51,35 @@ struct ExternalFileAccessPolicy {
     return String(cString: resolved)
   }
 
-  /// firmlink（/System/Volumes/Data）や大文字小文字の違いなど、表記が違っても同じ実体なら一致する。
-  private struct FileIdentity: Equatable {
-    let device: dev_t
-    let inode: ino_t
+  /// 項目自身から "/" までの各階層。
+  private static func places(from path: String) -> [Place] {
+    var path = path
+    var result = [Place(path: path)]
+    while path != "/", !path.isEmpty {
+      path = (path as NSString).deletingLastPathComponent
+      result.append(Place(path: path))
+    }
+    return result
+  }
 
-    init?(path: String) {
+  private struct Place {
+    let path: String
+    private let device: dev_t?
+    private let inode: ino_t
+
+    init(path: String) {
+      self.path = path
       var info = stat()
-      guard stat(path, &info) == 0 else { return nil }
-      device = info.st_dev
+      let exists = stat(path, &info) == 0
+      device = exists ? info.st_dev : nil
       inode = info.st_ino
+    }
+
+    /// firmlink（/System/Volumes/Data）や大文字小文字など、表記が違っても同じ実体なら一致する。
+    func isSame(as other: Place) -> Bool {
+      if path.caseInsensitiveCompare(other.path) == .orderedSame { return true }
+      guard let device else { return false }
+      return device == other.device && inode == other.inode
     }
   }
 }

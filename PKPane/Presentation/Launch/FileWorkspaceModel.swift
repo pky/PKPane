@@ -1216,13 +1216,15 @@ final class FileWorkspaceModel {
     } catch { destination.presentError(error) }
   }
 
+  var externalAccessPolicy = ExternalFileAccessPolicy()
+
   private func externalTransferSources(
     _ urls: [URL], transferQueue: TransferQueue
   ) throws -> [DroppedItems] {
     guard !urls.isEmpty else { return [] }
-    let policy = ExternalFileAccessPolicy()
+    let policy = externalAccessPolicy
     guard urls.allSatisfy(policy.allows) else { throw FileBrowserSessionError.transferUnavailable }
-    let provider = LocalFileProvider()
+    let provider = LocalFileProvider(externalAccessPolicy: policy)
     // URLだけで権限を広げない。Sandboxで未許可の項目は通常の読取エラーとして扱う。
     let items = try urls.map { try provider.item(at: $0) }
     let groups = Dictionary(grouping: items) { $0.url.deletingLastPathComponent() }
@@ -1866,7 +1868,8 @@ final class FileWorkspaceModel {
     for url in urls {
       guard
         let (source, sourceItems) = sourceCandidates.first(where: { $0.1.item(for: url) != nil }),
-        let item = sourceItems.item(for: url)
+        let item = sourceItems.item(for: url),
+        !ExternalDropPolicy.isFromAnotherApp || externalAccessPolicy.allows(url)
       else {
         guard target != nil else { continue }
         guard destination?.selectableItemsSnapshot.item(for: url) == nil else { return [:] }

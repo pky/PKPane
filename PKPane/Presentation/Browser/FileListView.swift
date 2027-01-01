@@ -4,6 +4,8 @@ import os
 
 enum ExternalDropPolicy {
   @TaskLocal static var allowsMove = false
+  /// 他のアプリから始まったドラッグか。表示中の項目と同じURLでも許可を確かめるために使う。
+  @TaskLocal static var isFromAnotherApp = false
 }
 
 /// フォルダその場展開の階層1段あたりのインデント幅。
@@ -2499,7 +2501,8 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
     ) -> Bool {
       return acceptDrop(
         from: info.draggingPasteboard, into: dropFolder(at: row),
-        allowedBy: info.draggingSourceOperationMask)
+        allowedBy: info.draggingSourceOperationMask,
+        isFromAnotherApp: info.draggingSource == nil)
     }
 
     /// validateDrop/acceptDropの実処理。NSDraggingInfoはAppKitがドラッグセッション中にのみ
@@ -2519,7 +2522,7 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
 
     func acceptDrop(
       from pasteboard: NSPasteboard, into folder: FileItem? = nil,
-      allowedBy mask: NSDragOperation = .generic
+      allowedBy mask: NSDragOperation = .generic, isFromAnotherApp: Bool = false
     ) -> Bool {
       guard
         let urls = pasteboard.readObjects(
@@ -2530,10 +2533,12 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       }
       let allowsMove = mask.contains(.generic) || mask.contains(.move)
       return ExternalDropPolicy.$allowsMove.withValue(allowsMove) {
-        if let folder {
-          return parent.onDropURLsIntoFolder(urls, folder)
+        ExternalDropPolicy.$isFromAnotherApp.withValue(isFromAnotherApp) {
+          if let folder {
+            return parent.onDropURLsIntoFolder(urls, folder)
+          }
+          return parent.onDropURLs(urls)
         }
-        return parent.onDropURLs(urls)
       }
     }
   }
