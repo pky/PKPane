@@ -88,11 +88,11 @@ struct FinderDropTests {
     }
   }
 
-  @Test("ホームの .ssh 配下のURLは読まずに全件を拒否する")
-  func rejectsSSHDirectoryURLs() async throws {
+  @Test("ホームの .ssh 配下のURLは大文字小文字が違っても読まずに全件を拒否する", arguments: [".ssh", ".SSH"])
+  func rejectsSSHDirectoryURLs(directory: String) async throws {
     let fixture = try await Fixture()
     defer { fixture.cleanup() }
-    let key = UserHomeDirectory.current.appending(path: ".ssh/pkpane-test-drop")
+    let key = UserHomeDirectory.current.appending(path: "\(directory)/pkpane-test-drop")
     let urls = [fixture.external, key]
     #expect(!fixture.workspace.transferDroppedItems(urls, to: .primary, copyForced: false))
     #expect(fixture.browser.errorMessage != nil)

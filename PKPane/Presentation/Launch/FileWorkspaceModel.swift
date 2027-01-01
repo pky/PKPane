@@ -1221,8 +1221,12 @@ final class FileWorkspaceModel {
   ) throws -> [DroppedItems] {
     guard !urls.isEmpty else { return [] }
     // ~/.ssh はアプリ固有の読み取り例外で読めるため、ドラッグ元が示すURLだけでは信用しない。
-    let sshPath = UserHomeDirectory.current.appending(path: ".ssh").pathComponents
-    guard !urls.contains(where: { $0.standardizedFileURL.pathComponents.starts(with: sshPath) })
+    // シンボリックリンク経由や大文字小文字違いでも同じ場所として扱う。
+    func components(_ url: URL) -> [String] {
+      url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }
+    }
+    let sshPath = components(UserHomeDirectory.current.appending(path: ".ssh"))
+    guard !urls.contains(where: { components($0).starts(with: sshPath) })
     else { throw FileBrowserSessionError.transferUnavailable }
     let provider = LocalFileProvider()
     // URLだけで権限を広げない。Sandboxで未許可の項目は通常の読取エラーとして扱う。
