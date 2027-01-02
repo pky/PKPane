@@ -12,17 +12,6 @@ private struct FTPConnectionEditing: Identifiable {
 }
 
 struct LaunchView: View {
-  private enum TrashAlert: Identifiable {
-    case confirmation([URL], TrashEmptier, id: UUID = UUID())
-    case notice(String, id: UUID = UUID())
-
-    var id: UUID {
-      switch self {
-      case .confirmation(_, _, let id), .notice(_, let id): id
-      }
-    }
-  }
-
   @Environment(\.themePalette) private var themePalette
   @Environment(\.openWindow) private var openWindow
   private let initialFolderRequest: FolderWindowRequest?
@@ -57,7 +46,6 @@ struct LaunchView: View {
   @State private var isPresentingQuickOpen = false
   @State private var isPresentingKeyboardShortcuts = false
   @State private var transferLogPresentation = TransferLogPresentationState()
-  @State private var trashAlert: TrashAlert?
   @State private var sidebarPlaceErrorMessage: String?
   @State private var highlightedSidebarTransferDestinationID: String?
   @State private var isFavoriteRegistrationTargeted = false
@@ -170,7 +158,6 @@ struct LaunchView: View {
       }
       WindowToolbarSeparatorConfigurator()
       WindowMenuActivationObserver(activated: registerAppMenuForCurrentWindow)
-      trashAlertPresenter
     }
     .onChange(of: appMenuContext) { _, context in
       appMenuModel.update(context: context, ownerID: windowMenuOwnerID)
@@ -829,39 +816,45 @@ struct LaunchView: View {
     appMenuModel.registerEmptyTrash(requestEmptyTrash)
   }
 
-  /// 同じViewに alert(item:) を2つ付けると片方しか表示されないため、ホスト鍵の確認とは別のViewに付ける。
-  private var trashAlertPresenter: some View {
-    Color.clear.alert(item: $trashAlert) { alert in
-      switch alert {
-      case .confirmation(let items, let emptier, _):
-        return Alert(
-          title: Text("ゴミ箱を空にしますか？"),
-          message: Text("\(items.count)項目を完全に削除します。この操作は取り消せません。"),
-          primaryButton: .destructive(Text("ゴミ箱を空にする")) {
-            emptyTrash(items, using: emptier)
-          },
-          secondaryButton: .cancel(Text("キャンセル")))
-      case .notice(let message, _):
-        return Alert(title: Text(message), dismissButton: .default(Text("閉じる")))
-      }
-    }
-  }
-
   private func requestEmptyTrash() {
     guard !appMenuModel.isEmptyingTrash else { return }
     appMenuModel.isEmptyingTrash = true
+    let window = NSApp.mainWindow ?? NSApp.keyWindow
     Task { @MainActor in
       defer { appMenuModel.isEmptyingTrash = false }
-      if let notice = await trashTransferNotice(for: folderSelection.trashEmptier) {
-        trashAlert = .notice(notice)
-        return
-      }
-      guard let items = await folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
-      else { return }
-      trashAlert =
-        items.isEmpty
-        ? .notice(String(localized: "ゴミ箱は空です。"))
-        : .confirmation(items, folderSelection.trashEmptier)
+      await emptyTrash(in: window)
+    }
+  }
+
+  private func emptyTrash(in window: NSWindow?) async {
+    if let notice = await trashTransferNotice(for: folderSelection.trashEmptier) {
+      await TrashAlert.notify(notice, in: window)
+      return
+    }
+    var failureMessage: String?
+    guard let items = await folderSelection.itemsInTrash(onFailure: { failureMessage = $0 }) else {
+      if let failureMessage { await TrashAlert.notify(failureMessage, in: window) }
+      return
+    }
+    let emptier = folderSelection.trashEmptier
+    guard !items.isEmpty else {
+      await TrashAlert.notify(String(localized: "ゴミ箱は空です。"), in: window)
+      return
+    }
+    AppLog.notice("ゴミ箱を空にする確認を表示 項目数=\(items.count)", category: "Trash")
+    guard await TrashAlert.confirm(itemCount: items.count, in: window) else { return }
+    // 確認の表示中に始まった転送も調べる。
+    if let notice = await trashTransferNotice(for: emptier) {
+      await TrashAlert.notify(notice, in: window)
+      return
+    }
+    let failures = await emptier.remove(items)
+    AppLog.notice(
+      "ゴミ箱を空にした 項目数=\(items.count) 失敗=\(failures.count)", category: "Trash")
+    providerBrowser?.workspace.revalidateDisplayedLocations()
+    if !failures.isEmpty {
+      await TrashAlert.notify(
+        String(localized: "\(failures.count)項目を削除できませんでした。"), in: window)
     }
   }
 
@@ -869,34 +862,6 @@ struct LaunchView: View {
     let queue = providerBrowser?.workspace.activeTab.browser.transferQueue ?? .shared
     guard await queue.hasUnfinishedTransfer(in: emptier.trash) else { return nil }
     return String(localized: "ゴミ箱の項目を転送中です。転送が終わるのを待つか、転送をキャンセルしてから空にしてください。")
-  }
-
-  private func emptyTrash(_ items: [URL], using emptier: TrashEmptier) {
-    Task { @MainActor in
-      // 別のウインドウで確認済みの削除が進行中なら、完了を待ってから再判定する。
-      while appMenuModel.isEmptyingTrash {
-        try? await Task.sleep(for: .milliseconds(50))
-      }
-      appMenuModel.isEmptyingTrash = true
-      defer { appMenuModel.isEmptyingTrash = false }
-
-      if let notice = await trashTransferNotice(for: emptier) {
-        await showTrashResult(notice)
-        return
-      }
-      let failures = await emptier.remove(items)
-      providerBrowser?.workspace.revalidateDisplayedLocations()
-      if !failures.isEmpty {
-        await showTrashResult(String(localized: "\(failures.count)項目を削除できませんでした。"))
-      }
-    }
-  }
-
-  private func showTrashResult(_ message: String) async {
-    // 確認が閉じきる前に設定すると、結果の通知が表示されないことがある。
-    _ = await SheetSettlementWaiter.wait(
-      isSheetAttached: SheetSettlementWaiter.anyWindowHasAttachedSheet)
-    trashAlert = .notice(message)
   }
 
   private var sidebar: some View {
