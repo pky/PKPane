@@ -622,6 +622,8 @@ struct ArchiveBrowsingRouteTests {
       detailsDisplayMode: .constant(.none),
       detailsInspectorWidth: .constant(280),
       favoriteContextMenuItem: favoriteContextMenuItem,
+      emptyTrash: {},
+      isEmptyingTrash: false,
       onLocationChanged: { _ in })
   }
 

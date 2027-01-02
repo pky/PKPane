@@ -15,6 +15,7 @@ final class FolderSelectionModel {
   private let cloudStorageURL: URL
   private let cloudRootIsAvailable: (URL) -> Bool
   private let homeDirectory: URL
+  private(set) var trashEmptier: TrashEmptier
   private let volumesDirectory: URL
   private let folderAuthorizationProvider: @MainActor (URL) -> URL?
   private let usesSystemAuthorizationProvider: Bool
@@ -88,6 +89,7 @@ final class FolderSelectionModel {
     self.cloudStorageURL = cloudStorageURL.standardizedFileURL
     self.cloudRootIsAvailable = cloudRootIsAvailable
     self.homeDirectory = homeDirectory.standardizedFileURL
+    trashEmptier = TrashEmptier(home: homeDirectory)
     self.volumesDirectory = volumesDirectory.standardizedFileURL
     self.folderAuthorizationProvider =
       folderAuthorizationProvider ?? Self.requestFolderAuthorization
@@ -287,6 +289,29 @@ final class FolderSelectionModel {
     }
   }
 
+  func itemsInTrash(onFailure: (String) -> Void = { _ in }) async -> [URL]? {
+    let emptier = TrashEmptier(home: homeDirectory)
+    trashEmptier = emptier
+    restoreGrantedFoldersIfNeeded()
+    if let items = try? await Self.readItems(of: emptier) { return items }
+    guard authorizeTrash(onFailure: onFailure) else { return nil }
+    do {
+      return try await Self.readItems(of: emptier)
+    } catch {
+      onFailure(Self.trashReadFailureMessage)
+      return nil
+    }
+  }
+
+  /// 項目が多いゴミ箱でも画面を止めないよう、列挙と属性の読み取りはMainActorの外で行う。
+  private static func readItems(of emptier: TrashEmptier) async throws -> [URL] {
+    try await Task.detached(priority: .userInitiated) { try emptier.items() }.value
+  }
+
+  private static var trashReadFailureMessage: String {
+    String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。")
+  }
+
   /// ゴミ箱はホームの許可では読めないため、フォルダ自体を選んでもらい、その許可を保存する。
   @discardableResult
   func authorizeTrash(onFailure: (String) -> Void = { _ in }) -> Bool {
@@ -305,8 +330,7 @@ final class FolderSelectionModel {
     guard let lease = try? WorkspaceBookmarkAccessLease(url: selected, manager: accessManager),
       accessManager.isReadableDirectory(at: selected)
     else {
-      return fail(
-        String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。"))
+      return fail(Self.trashReadFailureMessage)
     }
     grantedFolderLeases.removeAll { isTrash($0.rootURL) }
     grantedFolderLeases.append(lease)

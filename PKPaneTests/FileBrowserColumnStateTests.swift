@@ -250,6 +250,41 @@ struct FileBrowserColumnStateTests {
   }
 
   @MainActor
+  @Test("ゴミ箱の子フォルダを選んでも親カラムが表示中ならゴミ箱を表示中と判定する")
+  func displaysTrashWhileParentColumnIsVisible() async throws {
+    let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let trash = home.appending(path: ".Trash", directoryHint: .isDirectory)
+    let child = trash.appending(path: "folder", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+
+    let provider = LocalFileProvider()
+    let session = FileBrowserSession(
+      provider: provider,
+      initialLocation: FileLocation(directoryURL: home, providerID: provider.id),
+      transferQueue: .isolatedForTesting())
+    #expect(!session.displaysTrash(home: home))
+    let trashLocation = FileLocation(directoryURL: trash, providerID: provider.id)
+    session.open(location: trashLocation)
+    await waitForLoading(session)
+    try #require(session.currentLocation == trashLocation)
+    #expect(session.displaysTrash(home: home))
+    let folder = try #require(session.items.first { $0.name == "folder" })
+
+    session.beginColumnBrowsing()
+    session.selectColumnItem(folder, inColumnAt: 0)
+    await waitForLoading(session)
+    try #require(session.currentLocation == folder.location)
+    try #require(session.columnState.columns.map(\.location) == [trashLocation, folder.location])
+    #expect(session.displaysTrash(home: home))
+
+    session.endColumnBrowsing()
+    try #require(session.currentLocation == folder.location)
+    #expect(!session.displaysTrash(home: home))
+  }
+
+  @MainActor
   @Test("セッションのカラム展開は現在地を追従し親カラムの選択候補を保持する")
   func sessionExpansionFollowsLocationAndKeepsParentSelection() async throws {
     let rootURL = FileManager.default.temporaryDirectory

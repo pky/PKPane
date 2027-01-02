@@ -374,6 +374,8 @@ struct ProviderBrowserView: View {
     ((FileWorkspaceModel) -> [ProviderTransferDestinationSection])?
   private let favoriteContextMenuItem: (([FileItem], FileBrowserSession) -> FileContextMenuItem?)?
   private let requestFolderAccess: () -> Void
+  private let emptyTrash: () -> Void
+  private let isEmptyingTrash: Bool
 
   init(
     title: String,
@@ -390,6 +392,8 @@ struct ProviderBrowserView: View {
       nil,
     favoriteContextMenuItem: (([FileItem], FileBrowserSession) -> FileContextMenuItem?)? = nil,
     requestFolderAccess: @escaping () -> Void = {},
+    emptyTrash: @escaping () -> Void,
+    isEmptyingTrash: Bool,
     onLocationChanged: @escaping (FileLocation) -> Void
   ) {
     self.title = title
@@ -409,6 +413,8 @@ struct ProviderBrowserView: View {
     self.transferDestinationSections = transferDestinationSections
     self.favoriteContextMenuItem = favoriteContextMenuItem
     self.requestFolderAccess = requestFolderAccess
+    self.emptyTrash = emptyTrash
+    self.isEmptyingTrash = isEmptyingTrash
     self.onLocationChanged = onLocationChanged
   }
 
@@ -956,6 +962,18 @@ struct ProviderBrowserView: View {
       }
       .padding(.top, 2)
       .padding(.bottom, 1)
+      if !browser.isSearchActive, !browser.isRecentFilesActive,
+        !browser.needsFullDiskAccessForTrash, browser.displaysTrash()
+      {
+        Button("空にする", action: emptyTrash)
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+          .disabled(isEmptyingTrash)
+          .accessibilityIdentifier("provider-browser-empty-trash")
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+      }
       if browser.isSearchActive {
         searchStatus(for: browser)
         if browser.showsThisMacAccessGuidance {

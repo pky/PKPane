@@ -363,6 +363,12 @@ struct MenuInventoryTests {
     #expect(AppMenuCommands.transferLogMenuInventory == ["転送履歴"])
   }
 
+  @Test("ゴミ箱を空にする操作はファイルメニューに1項目だけ置きショートカットを割り当てない")
+  func emptyTrashRemainsDirectFileMenuItemWithoutShortcut() {
+    #expect(AppMenuCommands.emptyTrashMenuInventory == ["ゴミ箱を空にする…"])
+    #expect(AppSupplementalMenuItem.emptyTrash.shortcut == nil)
+  }
+
   @Test("発見性改善のグローバル操作は既存メニューの直接項目に置く")
   func globalDiscoveryCommandsRemainDirectMenuItems() {
     #expect(AppMenuCommands.globalCommandMenuInventory == ["キャッシュを削除…"])
@@ -437,6 +443,8 @@ struct MenuInventoryTests {
       detailsInspectorWidth: .constant(280),
       archivePreferencesStore: archivePreferencesStore,
       favoriteContextMenuItem: favoriteContextMenuItem,
+      emptyTrash: {},
+      isEmptyingTrash: false,
       onLocationChanged: { _ in }
     )
   }

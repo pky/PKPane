@@ -385,6 +385,33 @@ actor TransferQueue {
     Array(jobs.reversed())
   }
 
+  func hasUnfinishedTransfer(in directory: URL) -> Bool {
+    let components = directory.standardizedFileURL.pathComponents
+    func contains(_ location: FileLocation) -> Bool {
+      guard let url = location.localURL else { return false }
+      return url.standardizedFileURL.pathComponents.starts(with: components)
+    }
+
+    // フォルダを転送元にしたジョブは子孫を個別に持たないため、ゴミ箱を含む祖先フォルダの転送も数える。
+    // シンボリックリンクは解決しない。
+    func isAncestorSource(_ item: TransferJob.Item) -> Bool {
+      guard item.isDirectory, !item.isSymbolicLink, let url = item.location.localURL else {
+        return false
+      }
+      return components.starts(with: url.standardizedFileURL.pathComponents)
+    }
+
+    // アーカイブ内の項目は元のアーカイブのパスを持たないため、ゴミ箱内のアーカイブかどうかを
+    // 判別できない。アーカイブからの未完了の転送は、安全側でゴミ箱の転送として数える。
+    return jobs.contains { job in
+      !job.state.isTerminal
+        && (contains(job.destination)
+          || job.items.contains {
+            contains($0.location) || isAncestorSource($0) || $0.location.providerID.isArchive
+          })
+    }
+  }
+
   /// 実行Taskの協調キャンセル完了を待っているジョブIDを返す。永続状態は.runningのまま
   /// 維持しつつ、表示層が一時停止要求を即時にフィードバックするために使う。
   func pauseRequestedJobIDs() -> Set<UUID> {
