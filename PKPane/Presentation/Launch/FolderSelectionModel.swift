@@ -289,18 +289,23 @@ final class FolderSelectionModel {
     }
   }
 
-  func itemsInTrash(onFailure: (String) -> Void = { _ in }) -> [URL]? {
+  func itemsInTrash(onFailure: (String) -> Void = { _ in }) async -> [URL]? {
     let emptier = TrashEmptier(home: homeDirectory)
     trashEmptier = emptier
     restoreGrantedFoldersIfNeeded()
-    if let items = try? emptier.items() { return items }
+    if let items = try? await Self.readItems(of: emptier) { return items }
     guard authorizeTrash(onFailure: onFailure) else { return nil }
     do {
-      return try emptier.items()
+      return try await Self.readItems(of: emptier)
     } catch {
       onFailure(Self.trashReadFailureMessage)
       return nil
     }
+  }
+
+  /// 項目が多いゴミ箱でも画面を止めないよう、列挙と属性の読み取りはMainActorの外で行う。
+  private static func readItems(of emptier: TrashEmptier) async throws -> [URL] {
+    try await Task.detached(priority: .userInitiated) { try emptier.items() }.value
   }
 
   private static var trashReadFailureMessage: String {

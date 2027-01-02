@@ -851,7 +851,7 @@ struct LaunchView: View {
         trashAlert = .notice(notice)
         return
       }
-      guard let items = folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
+      guard let items = await folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
       else { return }
       trashAlert =
         items.isEmpty

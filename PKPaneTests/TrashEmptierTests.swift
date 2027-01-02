@@ -50,11 +50,11 @@ struct TrashEmptierTests {
     defer { fixture.cleanup() }
     try Data("元の内容".utf8).write(to: fixture.item)
     let model = fixture.makeModel { _ in nil }
-    let first = try #require(model.itemsInTrash())
+    let first = try #require(await model.itemsInTrash())
     try #require(first.map(\.path) == [fixture.item.path])
     let firstEmptier = model.trashEmptier
     let replacement = try fixture.replaceItem()
-    let second = try #require(model.itemsInTrash())
+    let second = try #require(await model.itemsInTrash())
     try #require(second == first)
 
     let failures = await firstEmptier.remove(first)
@@ -186,24 +186,24 @@ struct TrashEmptierTests {
 
   @Test("一覧を読めるときは許可を求めず、空のゴミ箱は空配列で返す")
   @MainActor
-  func readsTrashWithoutPrompting() throws {
+  func readsTrashWithoutPrompting() async throws {
     let fixture = try Fixture()
     defer { fixture.cleanup() }
     let model = fixture.makeModel { _ in
       Issue.record("読めるゴミ箱の許可を要求しました")
       return nil
     }
-    #expect(model.itemsInTrash() == [])
+    #expect(await model.itemsInTrash() == [])
     let item = fixture.trash.appending(path: ".hidden")
     try Data().write(to: item)
     try Data().write(to: fixture.trash.appending(path: ".DS_Store"))
 
-    #expect(model.itemsInTrash()?.map(\.path) == [item.path])
+    #expect(await model.itemsInTrash()?.map(\.path) == [item.path])
   }
 
   @Test("保存済みのゴミ箱の許可を復元してから一覧を読む")
   @MainActor
-  func restoresGrantBeforeListing() throws {
+  func restoresGrantBeforeListing() async throws {
     let fixture = try Fixture(createTrash: false)
     defer { fixture.cleanup() }
     try fixture.grants.save(fixture.trash)
@@ -217,12 +217,12 @@ struct TrashEmptierTests {
         return nil
       })
 
-    #expect(model.itemsInTrash()?.map(\.path) == [fixture.item.path])
+    #expect(await model.itemsInTrash()?.map(\.path) == [fixture.item.path])
   }
 
   @Test("一覧を読めないときは許可を1回求め、許可後に再読込する")
   @MainActor
-  func retriesListingAfterAuthorization() throws {
+  func retriesListingAfterAuthorization() async throws {
     let fixture = try Fixture(createTrash: false)
     defer { fixture.cleanup() }
     var requests: [URL] = []
@@ -231,13 +231,13 @@ struct TrashEmptierTests {
       return fixture.makeTrashReadable() ? fixture.trash : nil
     }
 
-    #expect(model.itemsInTrash()?.map(\.path) == [fixture.item.path])
+    #expect(await model.itemsInTrash()?.map(\.path) == [fixture.item.path])
     #expect(requests == [fixture.trash])
   }
 
   @Test("許可を取り消すとnilを返し、失敗を通知しない")
   @MainActor
-  func cancellationDoesNotReportFailure() throws {
+  func cancellationDoesNotReportFailure() async throws {
     let fixture = try Fixture(createTrash: false)
     defer { fixture.cleanup() }
     var requests: [URL] = []
@@ -246,7 +246,7 @@ struct TrashEmptierTests {
       return nil
     }
 
-    let items = model.itemsInTrash { _ in Issue.record("取り消しを失敗として通知しました") }
+    let items = await model.itemsInTrash { _ in Issue.record("取り消しを失敗として通知しました") }
 
     #expect(items == nil)
     #expect(requests == [fixture.trash])
@@ -254,7 +254,7 @@ struct TrashEmptierTests {
 
   @Test("許可後も一覧を読めないときは再要求せず失敗を1回通知する")
   @MainActor
-  func reportsFailedRetryWithoutPromptingAgain() throws {
+  func reportsFailedRetryWithoutPromptingAgain() async throws {
     let fixture = try Fixture(createTrash: false)
     defer { fixture.cleanup() }
     var requests: [URL] = []
@@ -264,7 +264,7 @@ struct TrashEmptierTests {
       return fixture.trash
     }
 
-    let items = model.itemsInTrash { messages.append($0) }
+    let items = await model.itemsInTrash { messages.append($0) }
 
     #expect(items == nil)
     #expect(requests == [fixture.trash])
