@@ -863,7 +863,7 @@ struct LaunchView: View {
   private func trashTransferNotice(for emptier: TrashEmptier) async -> String? {
     let queue = providerBrowser?.workspace.activeTab.browser.transferQueue ?? .shared
     guard await queue.hasUnfinishedTransfer(in: emptier.trash) else { return nil }
-    return String(localized: "ゴミ箱の項目を転送中です。転送が終わってから空にしてください。")
+    return String(localized: "ゴミ箱の項目を転送中です。転送が終わるのを待つか、転送をキャンセルしてから空にしてください。")
   }
 
   private func emptyTrash(_ items: [URL], using emptier: TrashEmptier) {
