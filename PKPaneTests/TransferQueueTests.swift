@@ -95,6 +95,33 @@ struct TransferQueueTests {
     _ = try await waitForState(.completed, jobID: queued.id, in: queue)
   }
 
+  @Test(
+    "ゴミ箱を含む祖先フォルダの転送は数え、ファイルとシンボリックリンクのフォルダは数えない",
+    arguments: [
+      (path: "/tmp/home", isDirectory: true, isSymbolicLink: false, expected: true),
+      (path: "/", isDirectory: true, isSymbolicLink: false, expected: true),
+      (path: "/tmp/home", isDirectory: false, isSymbolicLink: false, expected: false),
+      (path: "/tmp/home", isDirectory: true, isSymbolicLink: true, expected: false),
+      (path: "/tmp/hom", isDirectory: true, isSymbolicLink: false, expected: false),
+    ])
+  func countsAncestorDirectorySource(
+    path: String, isDirectory: Bool, isSymbolicLink: Bool, expected: Bool
+  ) async throws {
+    let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
+    let source = FileItem(
+      url: URL(filePath: path, directoryHint: .isDirectory), isDirectory: isDirectory,
+      isSymbolicLink: isSymbolicLink)
+    let destination = FileLocation(localURL: URL(filePath: "/tmp/out"))
+    let job = makeJob(source: source, destination: destination)
+    let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
+    let gate = TransferGate()
+    _ = await queue.enqueue(job) { _, _ in await gate.wait() }
+    #expect(await queue.hasUnfinishedTransfer(in: trash) == expected)
+
+    await gate.open()
+    _ = try await waitForState(.completed, jobID: job.id, in: queue)
+  }
+
   @Test("アーカイブ内の項目を転送中の間は、ゴミ箱の転送として数える")
   func countsUnfinishedArchiveTransferAsTrashTransfer() async throws {
     let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
