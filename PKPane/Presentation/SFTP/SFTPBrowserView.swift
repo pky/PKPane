@@ -758,7 +758,16 @@ struct ProviderBrowserView: View {
         get: { workspace.fileOperationErrorMessage != nil },
         set: { if !$0 { workspace.clearFileOperationError() } })
     ) {
-      Button("OK") { workspace.clearFileOperationError() }
+      if let url = workspace.undeletableItemURL {
+        Button("Finderで表示") {
+          workspace.clearFileOperationError()
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+        .keyboardShortcut(.defaultAction)
+        Button("OK", role: .cancel) { workspace.clearFileOperationError() }
+      } else {
+        Button("OK") { workspace.clearFileOperationError() }
+      }
     } message: {
       Text(workspace.fileOperationErrorMessage ?? "")
     }

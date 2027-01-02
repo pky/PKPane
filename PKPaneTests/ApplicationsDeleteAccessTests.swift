@@ -286,6 +286,38 @@ struct FileBrowserSessionDeleteAccessTests {
     #expect(grants.savedDirectories.isEmpty)
   }
 
+  @Test("S8 許可後も権限不足で削除できない項目をFinderで表示する対象にし、エラーを閉じると外す")
+  func exposesUndeletableItemUntilErrorIsCleared() async throws {
+    let (session, _, _, items) = try await startDeletion(deniesAfterGrant: true)
+    let request = try #require(session.pendingWriteAccessRequest)
+    #expect(session.undeletableItemURL == nil)
+
+    session.grantWriteAccess(request.directory)
+    await waitUntil { !session.isLoading && session.errorMessage != nil }
+
+    #expect(session.undeletableItemURL == items[1].location.localURL)
+    session.clearError()
+    #expect(session.undeletableItemURL == nil)
+  }
+
+  @Test("S9 Providerが権限不足を返した項目をFinderで表示する対象にする")
+  func exposesItemRejectedByProvider() async throws {
+    let directory = applications
+    let item = FileItem(
+      url: directory.appending(path: "sample.app", directoryHint: .isDirectory), isDirectory: true)
+    let trash = MoveToTrashSpy(errors: [NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))])
+    let session = FileBrowserSession(
+      provider: LocalFileProvider(
+        moveToTrash: trash.move, isSandboxed: { false }, writeAccessGrants: WriteAccessGrantsSpy()),
+      initialLocation: FileLocation(localURL: directory), transferQueue: .isolatedForTesting())
+
+    session.delete(item)
+    await waitUntil { !session.isLoading && session.errorMessage != nil }
+
+    #expect(trash.calls == [item.url])
+    #expect(session.undeletableItemURL == item.location.localURL)
+  }
+
   private var applications: URL {
     root.appending(path: "Applications", directoryHint: .isDirectory)
   }

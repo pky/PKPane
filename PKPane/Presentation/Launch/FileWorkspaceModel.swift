@@ -401,6 +401,9 @@ final class FileWorkspaceModel {
     }
     return browser.errorMessage
   }
+  var undeletableItemURL: URL? {
+    selectionOpenError == nil ? fileOperationErrorBrowser?.undeletableItemURL : nil
+  }
   func clearFileOperationError() {
     if selectionOpenError != nil {
       selectionOpenError = nil
