@@ -371,7 +371,7 @@ final class FileBrowserSession {
     [:]
   @ObservationIgnored private var columnWatcherArmTasks: [FileLocation: Task<Void, Never>] = [:]
   @ObservationIgnored private var columnRevalidationTasks: [FileLocation: Task<Void, Never>] = [:]
-  private struct ColumnDisplayQuery: Equatable {
+  private struct ColumnDisplayQuery: Hashable {
     let filterText: String
     let sortOrder: FileItemSortOrder
     let ascending: Bool
@@ -4295,10 +4295,14 @@ final class FileBrowserSession {
           query: query,
           items: displayedItems)
       }
+      // FileListViewは世代値が同じなら行を更新しないため、並び順などの表示条件も含める。
+      var displayRevision = Hasher()
+      displayRevision.combine(column.itemsRevision)
+      displayRevision.combine(query)
       return FileBrowserColumn(
         location: column.location,
         items: displayedItems,
-        itemsRevision: column.itemsRevision,
+        itemsRevision: displayRevision.finalize(),
         selectedItemURLs: column.selectedItemURLs,
         isLoading: column.isLoading,
         widthOverride: column.widthOverride)
