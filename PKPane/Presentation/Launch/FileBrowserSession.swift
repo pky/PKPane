@@ -5814,6 +5814,10 @@ final class FileBrowserSession {
           if removesSourceAfterCopy,
             LocalSameVolumeTransfer.canMove(item, toDirectory: destinationLocation)
           {
+            // この移動はProviderを通らないため、ほかのアプリが示した項目の確認をここで行う。
+            if let local = sourceProvider as? LocalFileProvider, let url = item.location.localURL {
+              try local.checkExternalAccess(to: url)
+            }
             try LocalSameVolumeTransfer.move(
               item, toDirectory: destinationLocation, replacingExisting: replacesItem,
               destinationName: destinationName)

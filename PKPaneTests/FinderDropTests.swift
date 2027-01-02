@@ -189,6 +189,36 @@ struct FinderDropTests {
     await fixture.checkNoTransfer()
   }
 
+  @Test("受け付けたあとに途中のフォルダが .ssh へのリンクに差し替わった項目は移動しない")
+  func rejectsMoveAfterParentBecomesSSHLink() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let manager = FileManager.default
+    let ssh = fixture.root.appending(path: ".ssh", directoryHint: .isDirectory)
+    let parent = fixture.root.appending(path: "parent", directoryHint: .isDirectory)
+    for directory in [ssh, parent] {
+      try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+      try fixture.content.write(to: directory.appending(path: "item.txt"))
+    }
+    let provider = LocalFileProvider(
+      externalAccessPolicy: ExternalFileAccessPolicy(homeDirectory: fixture.root))
+    let item = try provider.item(at: parent.appending(path: "item.txt"))
+    try manager.removeItem(at: parent)
+    try manager.createSymbolicLink(at: parent, withDestinationURL: ssh)
+    let destination = FileLocation(localURL: fixture.folder)
+    try #require(LocalSameVolumeTransfer.canMove(item, toDirectory: destination))
+
+    let transfer = FileBrowserSession.makeTransferExecution(
+      items: [item], itemSizes: [item.size], totalBytes: item.size,
+      sourceProvider: provider, destinationProvider: LocalFileProvider(),
+      destinationLocation: destination, removesSourceAfterCopy: true, replacingExisting: false)
+    await #expect(throws: TransferJobPartialFailure.self) {
+      try await transfer({ _ in }, { _ in })
+    }
+    #expect(try Data(contentsOf: ssh.appending(path: "item.txt")) == fixture.content)
+    #expect(try manager.contentsOfDirectory(atPath: fixture.folder.path).isEmpty)
+  }
+
   @Test("フォルダを自分自身や配下に落としても中身を失わない", arguments: [false, true])
   func preservesFolder(droppingIntoChild: Bool) async throws {
     let fixture = try await Fixture()
