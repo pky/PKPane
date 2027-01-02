@@ -22,7 +22,9 @@ const uiTestingArgument = '-pkpane-ui-testing';
 const appCode = executable.includes('@rpath/PKPane.debug.dylib\0') && existsSync(debugLibraryPath)
   ? readFileSync(debugLibraryPath)
   : executable;
-if (!appCode.includes(uiTestingArgument + '\0')) {
+// ホームを差し替えられないビルドでは、実ユーザーのホームとゴミ箱を操作してしまう。
+const homeArgument = '-ui-test-home-path';
+if (![uiTestingArgument, homeArgument].every((argument) => appCode.includes(argument + '\0'))) {
   throw new Error(`PKPane の Debug ビルドが UI テスト用の起動引数に対応していません。${rebuildMessage}`);
 }
 
@@ -40,6 +42,7 @@ export default {
           uiTestingArgument,
           '-reset-folder-bookmark',
           '-ui-test-folder-path', fixturePath,
+          homeArgument, join(fixturePath, 'home'),
         ],
       },
     },

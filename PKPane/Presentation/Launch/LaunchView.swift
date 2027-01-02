@@ -1310,8 +1310,7 @@ struct LaunchView: View {
   }
 
   private var trashDirectoryURL: URL {
-    FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first
-      ?? homeDirectoryURL.appending(path: ".Trash", directoryHint: .isDirectory)
+    homeDirectoryURL.appending(path: ".Trash", directoryHint: .isDirectory)
   }
 
   private func collapsibleSidebarSection<Content: View>(
