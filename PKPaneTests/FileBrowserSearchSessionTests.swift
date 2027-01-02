@@ -372,6 +372,8 @@ struct FileBrowserSearchSessionTests {
       showsSecondaryPane: .constant(false),
       detailsDisplayMode: .constant(.none),
       detailsInspectorWidth: .constant(280),
+      emptyTrash: {},
+      isEmptyingTrash: false,
       onLocationChanged: { _ in })
 
     let titles = view.contextMenuItems(

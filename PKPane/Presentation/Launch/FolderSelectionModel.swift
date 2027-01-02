@@ -15,6 +15,7 @@ final class FolderSelectionModel {
   private let cloudStorageURL: URL
   private let cloudRootIsAvailable: (URL) -> Bool
   private let homeDirectory: URL
+  let trashEmptier: TrashEmptier
   private let volumesDirectory: URL
   private let folderAuthorizationProvider: @MainActor (URL) -> URL?
   private let usesSystemAuthorizationProvider: Bool
@@ -88,6 +89,7 @@ final class FolderSelectionModel {
     self.cloudStorageURL = cloudStorageURL.standardizedFileURL
     self.cloudRootIsAvailable = cloudRootIsAvailable
     self.homeDirectory = homeDirectory.standardizedFileURL
+    trashEmptier = TrashEmptier(home: homeDirectory)
     self.volumesDirectory = volumesDirectory.standardizedFileURL
     self.folderAuthorizationProvider =
       folderAuthorizationProvider ?? Self.requestFolderAuthorization
@@ -287,6 +289,22 @@ final class FolderSelectionModel {
     }
   }
 
+  func itemsInTrash(onFailure: (String) -> Void = { _ in }) -> [URL]? {
+    restoreGrantedFoldersIfNeeded()
+    if let items = try? trashEmptier.items() { return items }
+    guard authorizeTrash(onFailure: onFailure) else { return nil }
+    do {
+      return try trashEmptier.items()
+    } catch {
+      onFailure(Self.trashReadFailureMessage)
+      return nil
+    }
+  }
+
+  private static var trashReadFailureMessage: String {
+    String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。")
+  }
+
   /// ゴミ箱はホームの許可では読めないため、フォルダ自体を選んでもらい、その許可を保存する。
   @discardableResult
   func authorizeTrash(onFailure: (String) -> Void = { _ in }) -> Bool {
@@ -305,8 +323,7 @@ final class FolderSelectionModel {
     guard let lease = try? WorkspaceBookmarkAccessLease(url: selected, manager: accessManager),
       accessManager.isReadableDirectory(at: selected)
     else {
-      return fail(
-        String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。"))
+      return fail(Self.trashReadFailureMessage)
     }
     grantedFolderLeases.removeAll { isTrash($0.rootURL) }
     grantedFolderLeases.append(lease)

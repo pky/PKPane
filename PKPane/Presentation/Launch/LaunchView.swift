@@ -12,6 +12,13 @@ private struct FTPConnectionEditing: Identifiable {
 }
 
 struct LaunchView: View {
+  private enum TrashAlert: Hashable, Identifiable {
+    case confirmation([URL])
+    case notice(String)
+
+    var id: Self { self }
+  }
+
   @Environment(\.themePalette) private var themePalette
   @Environment(\.openWindow) private var openWindow
   private let initialFolderRequest: FolderWindowRequest?
@@ -46,6 +53,7 @@ struct LaunchView: View {
   @State private var isPresentingQuickOpen = false
   @State private var isPresentingKeyboardShortcuts = false
   @State private var transferLogPresentation = TransferLogPresentationState()
+  @State private var trashAlert: TrashAlert?
   @State private var sidebarPlaceErrorMessage: String?
   @State private var highlightedSidebarTransferDestinationID: String?
   @State private var isFavoriteRegistrationTargeted = false
@@ -134,6 +142,8 @@ struct LaunchView: View {
           requestFolderAccess: {
             folderSelection.chooseFolder(onSelected: openLocalBrowser)
           },
+          emptyTrash: requestEmptyTrash,
+          isEmptyingTrash: appMenuModel.isEmptyingTrash,
           onLocationChanged: handleProviderBrowserLocationChanged
         )
         .environment(folderSelection)
@@ -165,6 +175,7 @@ struct LaunchView: View {
         appMenuModel.unregister(ownerID: windowMenuOwnerID)
         appMenuModel.unregisterQuickOpen()
         appMenuModel.unregisterTransferLog()
+        appMenuModel.unregisterEmptyTrash()
         appMenuModel.unregisterKeyboardShortcuts()
       }
       sidebarPlaces.stop()
@@ -260,6 +271,18 @@ struct LaunchView: View {
         confirmationTitle: "保存"
       ) { _ in
         ftpConnections.reload()
+      }
+    }
+    .alert(item: $trashAlert) { alert in
+      switch alert {
+      case .confirmation(let items):
+        return Alert(
+          title: Text("ゴミ箱を空にしますか？"),
+          message: Text("\(items.count)項目を完全に削除します。この操作は取り消せません。"),
+          primaryButton: .destructive(Text("ゴミ箱を空にする")) { emptyTrash(items) },
+          secondaryButton: .cancel(Text("キャンセル")))
+      case .notice(let message):
+        return Alert(title: Text(message), dismissButton: .default(Text("閉じる")))
       }
     }
     .alert(item: $pendingSFTPHostKeyApproval) { approval in
@@ -810,6 +833,32 @@ struct LaunchView: View {
     appMenuModel.registerTransferLog {
       transferLogPresentation.present()
     }
+    appMenuModel.registerEmptyTrash(requestEmptyTrash)
+  }
+
+  private func requestEmptyTrash() {
+    guard !appMenuModel.isEmptyingTrash else { return }
+    appMenuModel.isEmptyingTrash = true
+    defer { appMenuModel.isEmptyingTrash = false }
+    guard let items = folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
+    else { return }
+    trashAlert = items.isEmpty ? .notice(String(localized: "ゴミ箱は空です。")) : .confirmation(items)
+  }
+
+  private func emptyTrash(_ items: [URL]) {
+    guard !appMenuModel.isEmptyingTrash else { return }
+    appMenuModel.isEmptyingTrash = true
+    Task { @MainActor in
+      let failures = await folderSelection.trashEmptier.remove(items)
+      providerBrowser?.workspace.revalidateDisplayedLocations()
+      appMenuModel.isEmptyingTrash = false
+      if !failures.isEmpty {
+        // 確認が閉じきる前に設定すると、結果の通知が表示されないことがある。
+        _ = await SheetSettlementWaiter.wait(
+          isSheetAttached: SheetSettlementWaiter.anyWindowHasAttachedSheet)
+        trashAlert = .notice(String(localized: "\(failures.count)項目を削除できませんでした。"))
+      }
+    }
   }
 
   private var sidebar: some View {
@@ -868,6 +917,12 @@ struct LaunchView: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("sidebar-location-trash")
+      .contextMenu {
+        Button(
+          AppSupplementalMenuItem.emptyTrash.title, role: .destructive, action: requestEmptyTrash
+        )
+        .disabled(appMenuModel.isEmptyingTrash)
+      }
       if let sidebarPlaceErrorMessage {
         Text(sidebarPlaceErrorMessage)
           .foregroundStyle(themePalette.error)

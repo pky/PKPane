@@ -29,6 +29,7 @@ struct AppMenuCommands: Commands {
     AppMenuItem.executeFolderSync.menuTitle(context: .unavailable),
   ]
   static let transferLogMenuInventory = [AppSupplementalMenuItem.transferLog.title]
+  static let emptyTrashMenuInventory = [AppSupplementalMenuItem.emptyTrash.title]
   static let globalCommandMenuInventory = [AppSupplementalMenuItem.deleteCaches.title]
   static let keyboardShortcutListMenuInventory = [
     AppSupplementalMenuItem.keyboardShortcutList.title
@@ -101,6 +102,10 @@ struct AppMenuCommands: Commands {
       Button(model.menuTitle(for: .deleteSelectedItem)) { model.perform(.deleteSelectedItem) }
         .appMenuShortcut(.deleteSelectedItem)
         .disabled(!model.isEnabled(.deleteSelectedItem))
+      ForEach(Self.emptyTrashMenuInventory, id: \.self) { title in
+        Button(title) { model.emptyTrash() }
+          .disabled(!model.canEmptyTrash)
+      }
       Divider()
       Button(model.menuTitle(for: .retryLastTransfer)) { model.perform(.retryLastTransfer) }
         .disabled(!model.isEnabled(.retryLastTransfer))

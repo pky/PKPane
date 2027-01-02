@@ -29,6 +29,8 @@ struct BrowserPaneLayoutTests {
         showsSecondaryPane: .constant(true),
         detailsDisplayMode: .constant(detailsMode),
         detailsInspectorWidth: .constant(260),
+        emptyTrash: {},
+        isEmptyingTrash: false,
         onLocationChanged: { _ in }))
     // 表示・前面化・入力イベント送信をせず、実際のAppKit階層だけを構築する。
     let window = NSWindow(

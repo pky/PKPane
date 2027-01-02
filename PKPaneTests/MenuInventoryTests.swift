@@ -443,6 +443,8 @@ struct MenuInventoryTests {
       detailsInspectorWidth: .constant(280),
       archivePreferencesStore: archivePreferencesStore,
       favoriteContextMenuItem: favoriteContextMenuItem,
+      emptyTrash: {},
+      isEmptyingTrash: false,
       onLocationChanged: { _ in }
     )
   }

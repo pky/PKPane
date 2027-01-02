@@ -295,6 +295,8 @@ final class AppMenuModel {
   @ObservationIgnored private var quickOpenHandler: (() -> Void)?
   @ObservationIgnored private var transferLogHandler: (() -> Void)?
   @ObservationIgnored private var keyboardShortcutsHandler: (() -> Void)?
+  private var emptyTrashHandler: (() -> Void)?
+  var isEmptyingTrash = false
   private(set) var isDeletingCaches = false
   private var openWithMenuRevision = 0
   @ObservationIgnored private let openWithApplicationMenu: OpenWithApplicationMenu
@@ -422,6 +424,23 @@ final class AppMenuModel {
 
   var canShowTransferLog: Bool {
     transferLogHandler != nil
+  }
+
+  func registerEmptyTrash(_ handler: @escaping () -> Void) {
+    emptyTrashHandler = handler
+  }
+
+  func unregisterEmptyTrash() {
+    emptyTrashHandler = nil
+  }
+
+  func emptyTrash() {
+    guard canEmptyTrash else { return }
+    emptyTrashHandler?()
+  }
+
+  var canEmptyTrash: Bool {
+    emptyTrashHandler != nil && !isEmptyingTrash
   }
 
   func registerKeyboardShortcuts(_ handler: @escaping () -> Void) {

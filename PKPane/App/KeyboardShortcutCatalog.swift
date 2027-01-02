@@ -118,6 +118,7 @@ enum KeyboardShortcutCatalog {
 }
 
 enum AppSupplementalMenuItem: String, CaseIterable {
+  case emptyTrash = "menu.emptyTrash"
   case quickOpen = "menu.quickOpen"
   case transferLog = "menu.transferLog"
   case connectServer = "menu.connectServer"
@@ -129,6 +130,7 @@ enum AppSupplementalMenuItem: String, CaseIterable {
 
   var title: String {
     switch self {
+    case .emptyTrash: String(localized: "ゴミ箱を空にする…")
     case .quickOpen: String(localized: "クイックオープン…")
     case .transferLog: String(localized: "転送履歴")
     case .connectServer: String(localized: "サーバへ接続…")
@@ -142,6 +144,8 @@ enum AppSupplementalMenuItem: String, CaseIterable {
 
   var category: KeyboardShortcutCategory {
     switch self {
+    case .emptyTrash:
+      .fileOperations
     case .quickOpen, .connectServer, .connectSFTP, .favoriteLocations, .recentLocations:
       .move
     case .transferLog, .deleteCaches, .keyboardShortcutList:
@@ -154,7 +158,7 @@ enum AppSupplementalMenuItem: String, CaseIterable {
     case .quickOpen: KeymapShortcut(key: "o", modifiers: [.command, .shift])
     case .connectServer: KeymapShortcut(key: "k", modifiers: [.command])
     case .connectSFTP: KeymapShortcut(key: "k", modifiers: [.command, .shift])
-    case .transferLog, .favoriteLocations, .recentLocations, .deleteCaches,
+    case .emptyTrash, .transferLog, .favoriteLocations, .recentLocations, .deleteCaches,
       .keyboardShortcutList:
       nil
     }
