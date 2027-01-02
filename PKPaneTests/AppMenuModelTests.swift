@@ -668,6 +668,24 @@ struct AppMenuModelTests {
     #expect(!model.canShowQuickOpen)
   }
 
+  @Test("ゴミ箱を空にする操作は登録中だけ有効になり解除後は実行されない")
+  func emptyTrashFollowsRegistration() {
+    let model = AppMenuModel()
+    var count = 0
+
+    #expect(!model.canEmptyTrash)
+    model.emptyTrash()
+    model.registerEmptyTrash { count += 1 }
+    #expect(model.canEmptyTrash)
+    model.emptyTrash()
+    #expect(count == 1)
+
+    model.unregisterEmptyTrash()
+    #expect(!model.canEmptyTrash)
+    model.emptyTrash()
+    #expect(count == 1)
+  }
+
   @Test("転送履歴表示は登録後だけ発火し解除後は何もしない")
   func transferLogPresentationBridgeFollowsRegistration() {
     let model = AppMenuModel()
