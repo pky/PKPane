@@ -5,12 +5,14 @@ import Testing
 @testable import PKPane
 
 struct TransferQueueTests {
-  @Test("転送元がゴミ箱の直下か孫なら待機中も一時停止中も転送が残っている",
+  @Test(
+    "転送元がゴミ箱の直下か孫なら待機中も一時停止中も転送が残っている",
     arguments: ["file", "folder/file"])
   func detectsQueuedAndPausedTrashSources(path: String) async throws {
     let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
     let source = FileItem(url: trash.appending(path: path), isDirectory: false)
-    let job = makeJob(source: source, destination: FileLocation(localURL: URL(filePath: "/tmp/out")))
+    let job = makeJob(
+      source: source, destination: FileLocation(localURL: URL(filePath: "/tmp/out")))
     let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
     let blocker = makeJob()
     let gate = TransferGate()
@@ -31,13 +33,15 @@ struct TransferQueueTests {
     _ = try await waitForState(.completed, jobID: blocker.id, in: queue)
   }
 
-  @Test("実行中の転送先がゴミ箱そのものか配下なら完了まで転送が残っている",
+  @Test(
+    "実行中の転送先がゴミ箱そのものか配下なら完了まで転送が残っている",
     arguments: [".Trash", ".Trash/folder"])
   func detectsRunningTrashDestination(path: String) async throws {
     let home = URL(filePath: "/tmp/home", directoryHint: .isDirectory)
     let trash = home.appending(path: ".Trash", directoryHint: .isDirectory)
     let source = FileItem(url: home.appending(path: "file"), isDirectory: false)
-    let destination = FileLocation(localURL: home.appending(path: path, directoryHint: .isDirectory))
+    let destination = FileLocation(
+      localURL: home.appending(path: path, directoryHint: .isDirectory))
     let job = makeJob(source: source, destination: destination)
     let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
     let gate = TransferGate()
@@ -50,7 +54,8 @@ struct TransferQueueTests {
     #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
   }
 
-  @Test("ゴミ箱に関係する終了済みの転送は数えない",
+  @Test(
+    "ゴミ箱に関係する終了済みの転送は数えない",
     arguments: [TransferJob.State.completed, .failed, .cancelled, .interrupted])
   func ignoresFinishedTrashTransfer(state: TransferJob.State) async throws {
     let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)

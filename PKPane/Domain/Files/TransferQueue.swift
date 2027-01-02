@@ -385,6 +385,19 @@ actor TransferQueue {
     Array(jobs.reversed())
   }
 
+  func hasUnfinishedTransfer(in directory: URL) -> Bool {
+    let components = directory.standardizedFileURL.pathComponents
+    func contains(_ location: FileLocation) -> Bool {
+      guard let url = location.localURL else { return false }
+      return url.standardizedFileURL.pathComponents.starts(with: components)
+    }
+
+    return jobs.contains { job in
+      !job.state.isTerminal
+        && (contains(job.destination) || job.items.contains { contains($0.location) })
+    }
+  }
+
   /// 実行Taskの協調キャンセル完了を待っているジョブIDを返す。永続状態は.runningのまま
   /// 維持しつつ、表示層が一時停止要求を即時にフィードバックするために使う。
   func pauseRequestedJobIDs() -> Set<UUID> {

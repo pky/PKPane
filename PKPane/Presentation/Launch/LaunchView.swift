@@ -12,11 +12,15 @@ private struct FTPConnectionEditing: Identifiable {
 }
 
 struct LaunchView: View {
-  private enum TrashAlert: Hashable, Identifiable {
-    case confirmation([URL])
-    case notice(String)
+  private enum TrashAlert: Identifiable {
+    case confirmation([URL], TrashEmptier, id: UUID = UUID())
+    case notice(String, id: UUID = UUID())
 
-    var id: Self { self }
+    var id: UUID {
+      switch self {
+      case .confirmation(_, _, let id), .notice(_, let id): id
+      }
+    }
   }
 
   @Environment(\.themePalette) private var themePalette
@@ -275,13 +279,15 @@ struct LaunchView: View {
     }
     .alert(item: $trashAlert) { alert in
       switch alert {
-      case .confirmation(let items):
+      case .confirmation(let items, let emptier, _):
         return Alert(
           title: Text("ゴミ箱を空にしますか？"),
           message: Text("\(items.count)項目を完全に削除します。この操作は取り消せません。"),
-          primaryButton: .destructive(Text("ゴミ箱を空にする")) { emptyTrash(items) },
+          primaryButton: .destructive(Text("ゴミ箱を空にする")) {
+            emptyTrash(items, using: emptier)
+          },
           secondaryButton: .cancel(Text("キャンセル")))
-      case .notice(let message):
+      case .notice(let message, _):
         return Alert(title: Text(message), dismissButton: .default(Text("閉じる")))
       }
     }
@@ -839,26 +845,53 @@ struct LaunchView: View {
   private func requestEmptyTrash() {
     guard !appMenuModel.isEmptyingTrash else { return }
     appMenuModel.isEmptyingTrash = true
-    defer { appMenuModel.isEmptyingTrash = false }
-    guard let items = folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
-    else { return }
-    trashAlert = items.isEmpty ? .notice(String(localized: "ゴミ箱は空です。")) : .confirmation(items)
+    Task { @MainActor in
+      defer { appMenuModel.isEmptyingTrash = false }
+      if let notice = await trashTransferNotice(for: folderSelection.trashEmptier) {
+        trashAlert = .notice(notice)
+        return
+      }
+      guard let items = folderSelection.itemsInTrash(onFailure: { trashAlert = .notice($0) })
+      else { return }
+      trashAlert =
+        items.isEmpty
+        ? .notice(String(localized: "ゴミ箱は空です。"))
+        : .confirmation(items, folderSelection.trashEmptier)
+    }
   }
 
-  private func emptyTrash(_ items: [URL]) {
-    guard !appMenuModel.isEmptyingTrash else { return }
-    appMenuModel.isEmptyingTrash = true
+  private func trashTransferNotice(for emptier: TrashEmptier) async -> String? {
+    let queue = providerBrowser?.workspace.activeTab.browser.transferQueue ?? .shared
+    guard await queue.hasUnfinishedTransfer(in: emptier.trash) else { return nil }
+    return String(localized: "ゴミ箱の項目を転送中です。転送が終わってから空にしてください。")
+  }
+
+  private func emptyTrash(_ items: [URL], using emptier: TrashEmptier) {
     Task { @MainActor in
-      let failures = await folderSelection.trashEmptier.remove(items)
+      // 別のウインドウで確認済みの削除が進行中なら、完了を待ってから再判定する。
+      while appMenuModel.isEmptyingTrash {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      appMenuModel.isEmptyingTrash = true
+      defer { appMenuModel.isEmptyingTrash = false }
+
+      if let notice = await trashTransferNotice(for: emptier) {
+        await showTrashResult(notice)
+        return
+      }
+      let failures = await emptier.remove(items)
       providerBrowser?.workspace.revalidateDisplayedLocations()
-      appMenuModel.isEmptyingTrash = false
       if !failures.isEmpty {
-        // 確認が閉じきる前に設定すると、結果の通知が表示されないことがある。
-        _ = await SheetSettlementWaiter.wait(
-          isSheetAttached: SheetSettlementWaiter.anyWindowHasAttachedSheet)
-        trashAlert = .notice(String(localized: "\(failures.count)項目を削除できませんでした。"))
+        await showTrashResult(String(localized: "\(failures.count)項目を削除できませんでした。"))
       }
     }
+  }
+
+  private func showTrashResult(_ message: String) async {
+    // 確認が閉じきる前に設定すると、結果の通知が表示されないことがある。
+    _ = await SheetSettlementWaiter.wait(
+      isSheetAttached: SheetSettlementWaiter.anyWindowHasAttachedSheet)
+    trashAlert = .notice(message)
   }
 
   private var sidebar: some View {

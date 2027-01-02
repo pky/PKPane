@@ -962,13 +962,13 @@ struct ProviderBrowserView: View {
       }
       .padding(.top, 2)
       .padding(.bottom, 1)
-      if !browser.isSearchActive, !browser.needsFullDiskAccessForTrash,
-        let url = browser.currentLocation.localURL, UserHomeDirectory.isTrash(url)
+      if !browser.isSearchActive, !browser.isRecentFilesActive,
+        !browser.needsFullDiskAccessForTrash, browser.displaysTrash()
       {
         Button("空にする", action: emptyTrash)
           .buttonStyle(.bordered)
           .controlSize(.small)
-          .disabled(browser.items.isEmpty || isEmptyingTrash)
+          .disabled(isEmptyingTrash)
           .accessibilityIdentifier("provider-browser-empty-trash")
           .frame(maxWidth: .infinity, alignment: .trailing)
           .padding(.horizontal, 8)

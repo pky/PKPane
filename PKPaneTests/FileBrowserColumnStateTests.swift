@@ -261,7 +261,8 @@ struct FileBrowserColumnStateTests {
 
     let provider = LocalFileProvider()
     let session = FileBrowserSession(
-      provider: provider, initialLocation: FileLocation(directoryURL: home, providerID: provider.id),
+      provider: provider,
+      initialLocation: FileLocation(directoryURL: home, providerID: provider.id),
       transferQueue: .isolatedForTesting())
     #expect(!session.displaysTrash(home: home))
     let trashLocation = FileLocation(directoryURL: trash, providerID: provider.id)

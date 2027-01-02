@@ -15,7 +15,7 @@ final class FolderSelectionModel {
   private let cloudStorageURL: URL
   private let cloudRootIsAvailable: (URL) -> Bool
   private let homeDirectory: URL
-  let trashEmptier: TrashEmptier
+  private(set) var trashEmptier: TrashEmptier
   private let volumesDirectory: URL
   private let folderAuthorizationProvider: @MainActor (URL) -> URL?
   private let usesSystemAuthorizationProvider: Bool
@@ -290,11 +290,13 @@ final class FolderSelectionModel {
   }
 
   func itemsInTrash(onFailure: (String) -> Void = { _ in }) -> [URL]? {
+    let emptier = TrashEmptier(home: homeDirectory)
+    trashEmptier = emptier
     restoreGrantedFoldersIfNeeded()
-    if let items = try? trashEmptier.items() { return items }
+    if let items = try? emptier.items() { return items }
     guard authorizeTrash(onFailure: onFailure) else { return nil }
     do {
-      return try trashEmptier.items()
+      return try emptier.items()
     } catch {
       onFailure(Self.trashReadFailureMessage)
       return nil

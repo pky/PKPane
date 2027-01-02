@@ -3421,6 +3421,16 @@ final class FileBrowserSession {
     listingErrorCategory = classified.category
   }
 
+  func displaysTrash(home: URL = UserHomeDirectory.current) -> Bool {
+    func isTrash(_ location: FileLocation) -> Bool {
+      guard let url = location.localURL else { return false }
+      return UserHomeDirectory.isTrash(url, home: home)
+    }
+
+    return isTrash(currentLocation)
+      || (columnState.isActive && columnState.columns.contains { isTrash($0.location) })
+  }
+
   /// ゴミ箱はホームの許可では読めず、ゴミ箱自体の選択かフルディスクアクセスが要る。
   var needsFullDiskAccessForTrash: Bool {
     listingErrorCategory == .accessDenied && providerID == .local

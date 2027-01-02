@@ -17,7 +17,7 @@ struct TrashEmptier: Sendable {
     }
   }
 
-  private let trash: URL
+  let trash: URL
   private let removeItem: @Sendable (URL) throws -> Void
   private let confirmed = OSAllocatedUnfairLock<[URL: FileIdentity]?>(initialState: nil)
 
@@ -32,7 +32,7 @@ struct TrashEmptier: Sendable {
   }
 
   func items() throws -> [URL] {
-    guard try isTrashDirectory() else { throw CocoaError(.fileReadNoSuchFile) }
+    guard try trashDirectoryMetadata() != nil else { throw CocoaError(.fileReadNoSuchFile) }
     let entries = try FileManager.default.contentsOfDirectory(
       at: trash, includingPropertiesForKeys: nil, options: [])
     var snapshot: [URL: FileIdentity] = [:]
@@ -65,7 +65,9 @@ struct TrashEmptier: Sendable {
     guard item.isFileURL, !components.contains(".."), !components.contains("."),
       item.deletingLastPathComponent().path == trash.path
     else { throw CocoaError(.fileWriteInvalidFileName) }
-    guard try isTrashDirectory(), let current = try metadata(at: item) else { return }
+    guard let directory = try trashDirectoryMetadata(), let current = try metadata(at: item)
+    else { return }
+    guard current.st_dev == directory.st_dev else { throw POSIXError(.EXDEV) }
     // 確認後に同じ名前でゴミ箱に入った別の項目を保護する。
     if let snapshot, snapshot[item] != FileIdentity(current) {
       throw CocoaError(.fileWriteUnknown)
@@ -78,10 +80,10 @@ struct TrashEmptier: Sendable {
     }
   }
 
-  private func isTrashDirectory() throws -> Bool {
-    guard let info = try metadata(at: trash) else { return false }
+  private func trashDirectoryMetadata() throws -> stat? {
+    guard let info = try metadata(at: trash) else { return nil }
     guard info.st_mode & S_IFMT == S_IFDIR else { throw CocoaError(.fileReadUnknown) }
-    return true
+    return info
   }
 
   private func metadata(at url: URL) throws -> stat? {
