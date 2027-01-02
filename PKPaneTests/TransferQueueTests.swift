@@ -95,6 +95,24 @@ struct TransferQueueTests {
     _ = try await waitForState(.completed, jobID: queued.id, in: queue)
   }
 
+  @Test("アーカイブ内の項目を転送中の間は、ゴミ箱の転送として数える")
+  func countsUnfinishedArchiveTransferAsTrashTransfer() async throws {
+    let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
+    let archiveID = FileProviderID(rawValue: "\(FileProviderID.archivePrefix)\(UUID().uuidString)")
+    let entry = FileItem(
+      remotePath: "/entry.txt", url: URL(filePath: "/entry.txt"), providerID: archiveID,
+      isDirectory: false)
+    let job = makeJob(source: entry, destination: FileLocation(localURL: URL(filePath: "/tmp/out")))
+    let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
+    let gate = TransferGate()
+    _ = await queue.enqueue(job) { _, _ in await gate.wait() }
+    #expect(await queue.hasUnfinishedTransfer(in: trash))
+
+    await gate.open()
+    _ = try await waitForState(.completed, jobID: job.id, in: queue)
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+  }
+
   @Test("失敗ジョブは秘密情報を除去して永続化する")
   func persistsMaskedFailureDescription() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(

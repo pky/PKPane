@@ -4,6 +4,11 @@ struct FileProviderID: Hashable, Sendable, RawRepresentable, Codable {
   let rawValue: String
 
   static let local = Self(rawValue: "local")
+
+  static let archivePrefix = "archive:"
+
+  /// アーカイブ内の項目は元のアーカイブファイルから読まれるため、場所だけでは実体のパスが分からない。
+  var isArchive: Bool { rawValue.hasPrefix(Self.archivePrefix) }
 }
 
 enum FileLocationPath: Hashable, Sendable, Codable {

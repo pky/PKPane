@@ -392,9 +392,12 @@ actor TransferQueue {
       return url.standardizedFileURL.pathComponents.starts(with: components)
     }
 
+    // アーカイブ内の項目は元のアーカイブのパスを持たないため、ゴミ箱内のアーカイブかどうかを
+    // 判別できない。アーカイブからの未完了の転送は、安全側でゴミ箱の転送として数える。
     return jobs.contains { job in
       !job.state.isTerminal
-        && (contains(job.destination) || job.items.contains { contains($0.location) })
+        && (contains(job.destination)
+          || job.items.contains { contains($0.location) || $0.location.providerID.isArchive })
     }
   }
 

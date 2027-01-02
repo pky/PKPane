@@ -61,7 +61,8 @@ struct ArchiveFileProvider: FileBrowserProvider, FileBrowserPreviewProvider,
     stagingBudget: ArchiveStagingBudget = .shared
   ) throws {
     let archiveURL = archiveURL.standardizedFileURL
-    let providerID = FileProviderID(rawValue: "archive:\(identifier.uuidString)")
+    let providerID = FileProviderID(
+      rawValue: FileProviderID.archivePrefix + identifier.uuidString)
     guard let format = ArchiveFormat(url: archiveURL) else {
       throw ArchiveServiceError.unsupportedFormat(archiveURL.pathExtension)
     }
