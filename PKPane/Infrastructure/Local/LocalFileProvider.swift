@@ -64,6 +64,8 @@ struct LocalFileProvider {
     self.externalAccessPolicy = externalAccessPolicy
   }
 
+  var checksExternalAccess: Bool { externalAccessPolicy != nil }
+
   func checkExternalAccess(to url: URL) throws {
     guard externalAccessPolicy?.allows(url) != false else {
       throw CocoaError(.fileReadNoPermission)
@@ -289,6 +291,7 @@ struct LocalFileProvider {
         try? FileManager.default.removeItem(at: temporaryURL)
         throw error
       }
+      try checkExternalAccess(to: url)
       try FileManager.default.removeItem(at: url)
       return destinationURL
     }

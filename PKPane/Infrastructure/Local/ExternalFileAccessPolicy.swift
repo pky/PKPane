@@ -12,6 +12,9 @@ struct ExternalFileAccessPolicy: Sendable {
 
   func allows(_ url: URL) -> Bool {
     guard url.isFileURL, !url.pathComponents.contains("..") else { return false }
+    // 同じURLを確かめ直すとき、リンクが差し替わる前の解決結果を使わない。
+    var url = url
+    url.removeAllCachedResourceValues()
     let canonical =
       (try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? url.path
     let places = Self.places(from: Self.resolvedPath(canonical))

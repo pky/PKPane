@@ -217,6 +217,35 @@ struct FinderDropTests {
     }
     #expect(try Data(contentsOf: ssh.appending(path: "item.txt")) == fixture.content)
     #expect(try manager.contentsOfDirectory(atPath: fixture.folder.path).isEmpty)
+    await #expect(throws: CocoaError.self) {
+      try await provider.removeAfterCrossProviderMove(item)
+    }
+    #expect(try Data(contentsOf: ssh.appending(path: "item.txt")) == fixture.content)
+  }
+
+  @Test("ほかのアプリが示した項目の転送は、再起動後に許可を確かめない転送元から再試行も再開もしない")
+  func rejectsUncheckedRetryAfterRelaunch() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let queue = fixture.browser.transferQueue
+    try #require(
+      fixture.workspace.transferDroppedItems([fixture.external], to: .primary, copyForced: true))
+    await waitUntil { await queue.allJobs().contains { $0.state == .completed } }
+    let finished = try #require(await queue.allJobs().first)
+    var job = try JSONDecoder().decode(
+      TransferJob.self, from: JSONEncoder().encode(finished))
+    #expect(job.isFromAnotherApp)
+    let parent = FileLocation(localURL: fixture.external.deletingLastPathComponent())
+    for checked in [false, true] {
+      let source = FileBrowserSession(
+        provider: LocalFileProvider(
+          externalAccessPolicy: checked ? ExternalFileAccessPolicy() : nil),
+        initialLocation: parent, transferQueue: queue)
+      job.state = .failed
+      #expect(source.prepareTransferRetry(job, to: fixture.browser) == checked)
+      job.state = .paused
+      #expect(source.prepareTransferResume(job, to: fixture.browser) == checked)
+    }
   }
 
   @Test("フォルダを自分自身や配下に落としても中身を失わない", arguments: [false, true])

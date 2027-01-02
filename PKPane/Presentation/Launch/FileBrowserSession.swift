@@ -3769,6 +3769,10 @@ final class FileBrowserSession {
     return (itemsToTransfer, skippedBytes)
   }
 
+  private var checksExternalAccess: Bool {
+    (provider as? LocalFileProvider)?.checksExternalAccess == true
+  }
+
   /// job(中断・失敗・キャンセル済み)が自分→destinationの転送に一致するときだけ、
   /// 再試行に必要な状態(failedTransfer/failedTransferJobID)を整える。errorMessage
   /// (一覧エラー)へは書き込まない。転送バーの「再試行」など、一覧のエラー表示を
@@ -3776,6 +3780,7 @@ final class FileBrowserSession {
   @discardableResult
   func prepareTransferRetry(_ job: TransferJob, to destination: FileBrowserSession) -> Bool {
     guard job.state == .interrupted || job.state == .failed || job.state == .cancelled,
+      !job.isFromAnotherApp || checksExternalAccess,
       job.sourceProviderID == provider.id,
       job.destinationProviderID == destination.provider.id,
       job.destination == destination.currentLocation,
@@ -3803,6 +3808,7 @@ final class FileBrowserSession {
   @discardableResult
   func prepareTransferResume(_ job: TransferJob, to destination: FileBrowserSession) -> Bool {
     guard job.state == .paused,
+      !job.isFromAnotherApp || checksExternalAccess,
       job.sourceProviderID == provider.id,
       job.destinationProviderID == destination.provider.id,
       job.destination == destination.currentLocation
@@ -5467,6 +5473,7 @@ final class FileBrowserSession {
       destinationProviderID: destinationProvider.id,
       destination: destinationLocation)
     job.sourceAccessBookmarkData = recentTransferSourceBookmarkData
+    job.isFromAnotherApp = checksExternalAccess
     job.items = items.map {
       TransferJob.Item(
         $0,
@@ -5907,8 +5914,10 @@ final class FileBrowserSession {
                   // 次回retryLastTransferがreplacingExisting: falseで必ず「既に存在する」
                   // 失敗になり再試行不能になるため、ベストエフォートで除去してから
                   // 元の検証エラーを報告する(除去自体の失敗は握りつぶす)。
-                  try? await transferProvider.removeAfterCrossProviderMove(
-                    Self.makeFileItem(at: destinationItemLocation, name: item.name))
+                  // 消すのは転送先なので、転送元の許可の確認を通さない。
+                  try? await (destinationProvider as? any FileBrowserTransferProvider)?
+                    .removeAfterCrossProviderMove(
+                      Self.makeFileItem(at: destinationItemLocation, name: item.name))
                   throw error
                 }
               }
