@@ -170,6 +170,7 @@ struct LaunchView: View {
       }
       WindowToolbarSeparatorConfigurator()
       WindowMenuActivationObserver(activated: registerAppMenuForCurrentWindow)
+      trashAlertPresenter
     }
     .onChange(of: appMenuContext) { _, context in
       appMenuModel.update(context: context, ownerID: windowMenuOwnerID)
@@ -275,20 +276,6 @@ struct LaunchView: View {
         confirmationTitle: "保存"
       ) { _ in
         ftpConnections.reload()
-      }
-    }
-    .alert(item: $trashAlert) { alert in
-      switch alert {
-      case .confirmation(let items, let emptier, _):
-        return Alert(
-          title: Text("ゴミ箱を空にしますか？"),
-          message: Text("\(items.count)項目を完全に削除します。この操作は取り消せません。"),
-          primaryButton: .destructive(Text("ゴミ箱を空にする")) {
-            emptyTrash(items, using: emptier)
-          },
-          secondaryButton: .cancel(Text("キャンセル")))
-      case .notice(let message, _):
-        return Alert(title: Text(message), dismissButton: .default(Text("閉じる")))
       }
     }
     .alert(item: $pendingSFTPHostKeyApproval) { approval in
@@ -840,6 +827,24 @@ struct LaunchView: View {
       transferLogPresentation.present()
     }
     appMenuModel.registerEmptyTrash(requestEmptyTrash)
+  }
+
+  /// 同じViewに alert(item:) を2つ付けると片方しか表示されないため、ホスト鍵の確認とは別のViewに付ける。
+  private var trashAlertPresenter: some View {
+    Color.clear.alert(item: $trashAlert) { alert in
+      switch alert {
+      case .confirmation(let items, let emptier, _):
+        return Alert(
+          title: Text("ゴミ箱を空にしますか？"),
+          message: Text("\(items.count)項目を完全に削除します。この操作は取り消せません。"),
+          primaryButton: .destructive(Text("ゴミ箱を空にする")) {
+            emptyTrash(items, using: emptier)
+          },
+          secondaryButton: .cancel(Text("キャンセル")))
+      case .notice(let message, _):
+        return Alert(title: Text(message), dismissButton: .default(Text("閉じる")))
+      }
+    }
   }
 
   private func requestEmptyTrash() {
