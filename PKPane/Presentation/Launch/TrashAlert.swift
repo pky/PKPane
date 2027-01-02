@@ -26,7 +26,10 @@ enum TrashAlert {
   private static func present(
     _ alert: NSAlert, in window: NSWindow?
   ) async -> NSApplication.ModalResponse {
-    guard let window else { return alert.runModal() }
+    // シートは、別のシートの表示中は待たされ、閉じるか最小化したウインドウでは見えない。
+    guard let window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil else {
+      return alert.runModal()
+    }
     return await alert.beginSheetModal(for: window)
   }
 }
