@@ -5,6 +5,64 @@ import Testing
 @testable import PKPane
 
 struct TrashEmptierTests {
+  @Test("確認後に同名の別ファイルへ差し替わると削除せず失敗として返す")
+  func rejectsReplacementAfterConfirmation() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanup() }
+    try Data("元の内容".utf8).write(to: fixture.item)
+    let emptier = TrashEmptier(home: fixture.home)
+    let confirmed = try emptier.items()
+    try #require(confirmed.map(\.path) == [fixture.item.path])
+    let replacement = try fixture.replaceItem()
+
+    let failures = await emptier.remove(confirmed)
+
+    #expect(failures == confirmed)
+    #expect(try Data(contentsOf: fixture.item) == replacement)
+  }
+
+  @Test("フォルダへのシンボリックリンクを削除してもリンク先とその中身は残る")
+  func removesDirectoryLinkWithoutFollowingIt() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanup() }
+    let target = fixture.home.appending(path: "target", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    let child = target.appending(path: "child")
+    let content = Data("本文".utf8)
+    try content.write(to: child)
+    try FileManager.default.createSymbolicLink(at: fixture.item, withDestinationURL: target)
+    let emptier = TrashEmptier(home: fixture.home)
+    let confirmed = try emptier.items()
+    try #require(confirmed.map(\.path) == [fixture.item.path])
+
+    let failures = await emptier.remove(confirmed)
+
+    #expect(failures.isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.trash.path).isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: target.path) == ["child"])
+    #expect(try Data(contentsOf: child) == content)
+  }
+
+  @MainActor
+  @Test("差し替え後に再確認しても最初の確認では新しいファイルを削除できない")
+  func keepsFirstConfirmationAfterListingReplacement() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanup() }
+    try Data("元の内容".utf8).write(to: fixture.item)
+    let model = fixture.makeModel { _ in nil }
+    let first = try #require(model.itemsInTrash())
+    try #require(first.map(\.path) == [fixture.item.path])
+    let firstEmptier = model.trashEmptier
+    let replacement = try fixture.replaceItem()
+    let second = try #require(model.itemsInTrash())
+    try #require(second == first)
+
+    let failures = await firstEmptier.remove(first)
+
+    #expect(failures == first)
+    #expect(try Data(contentsOf: fixture.item) == replacement)
+  }
+
   @Test("確認時の直下項目だけを削除し、後から入った項目と.DS_Storeは残す")
   func removesOnlyConfirmedItems() async throws {
     let fixture = try Fixture()
@@ -232,6 +290,13 @@ struct TrashEmptierTests {
     }
 
     var item: URL { trash.appending(path: "item") }
+
+    func replaceItem() throws -> Data {
+      try FileManager.default.moveItem(at: item, to: home.appending(path: "original"))
+      let replacement = Data("新しい内容".utf8)
+      try replacement.write(to: item)
+      return replacement
+    }
 
     func makeTrashReadable() -> Bool {
       do {

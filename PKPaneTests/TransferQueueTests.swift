@@ -5,6 +5,91 @@ import Testing
 @testable import PKPane
 
 struct TransferQueueTests {
+  @Test("転送元がゴミ箱の直下か孫なら待機中も一時停止中も転送が残っている",
+    arguments: ["file", "folder/file"])
+  func detectsQueuedAndPausedTrashSources(path: String) async throws {
+    let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
+    let source = FileItem(url: trash.appending(path: path), isDirectory: false)
+    let job = makeJob(source: source, destination: FileLocation(localURL: URL(filePath: "/tmp/out")))
+    let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
+    let blocker = makeJob()
+    let gate = TransferGate()
+    _ = await queue.enqueue(blocker) { _, _ in await gate.wait() }
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+
+    _ = await queue.enqueue(job) { _, _ in }
+    #expect(await queue.allJobs().first?.state == .queued)
+    #expect(await queue.hasUnfinishedTransfer(in: trash))
+    await queue.pause(job.id)
+    #expect(await queue.allJobs().first?.state == .paused)
+    #expect(await queue.hasUnfinishedTransfer(in: trash))
+    await queue.cancel(job.id)
+    #expect(await queue.allJobs().first?.state == .cancelled)
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+
+    await gate.open()
+    _ = try await waitForState(.completed, jobID: blocker.id, in: queue)
+  }
+
+  @Test("実行中の転送先がゴミ箱そのものか配下なら完了まで転送が残っている",
+    arguments: [".Trash", ".Trash/folder"])
+  func detectsRunningTrashDestination(path: String) async throws {
+    let home = URL(filePath: "/tmp/home", directoryHint: .isDirectory)
+    let trash = home.appending(path: ".Trash", directoryHint: .isDirectory)
+    let source = FileItem(url: home.appending(path: "file"), isDirectory: false)
+    let destination = FileLocation(localURL: home.appending(path: path, directoryHint: .isDirectory))
+    let job = makeJob(source: source, destination: destination)
+    let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
+    let gate = TransferGate()
+    _ = await queue.enqueue(job) { _, _ in await gate.wait() }
+    #expect(await queue.allJobs().first?.state == .running)
+    #expect(await queue.hasUnfinishedTransfer(in: trash))
+
+    await gate.open()
+    _ = try await waitForState(.completed, jobID: job.id, in: queue)
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+  }
+
+  @Test("ゴミ箱に関係する終了済みの転送は数えない",
+    arguments: [TransferJob.State.completed, .failed, .cancelled, .interrupted])
+  func ignoresFinishedTrashTransfer(state: TransferJob.State) async throws {
+    let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
+    let source = FileItem(url: trash.appending(path: "file"), isDirectory: false)
+    var job = makeJob(source: source, destination: FileLocation(localURL: trash))
+    job.state = state
+    let store = InMemoryTransferJobStore()
+    try store.save([job])
+    let queue = TransferQueue(store: store, maximumConcurrentTransfers: 1)
+
+    try #require(await queue.allJobs().first?.state == state)
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+  }
+
+  @Test("同じ接頭辞の別フォルダと同じパスのリモート転送はゴミ箱の転送に含めない")
+  func ignoresSiblingAndRemoteTransfers() async throws {
+    let trash = URL(filePath: "/tmp/home/.Trash", directoryHint: .isDirectory)
+    let sibling = URL(filePath: "/tmp/home/.Trash2", directoryHint: .isDirectory)
+    let local = FileItem(url: sibling.appending(path: "file"), isDirectory: false)
+    let remoteID = FileProviderID(rawValue: "remote")
+    let remote = FileItem(
+      remotePath: trash.appending(path: "file").path, url: trash.appending(path: "file"),
+      providerID: remoteID, isDirectory: false)
+    let remoteDestination = FileLocation(remotePath: trash.path, providerID: remoteID)
+    let queue = TransferQueue(store: InMemoryTransferJobStore(), maximumConcurrentTransfers: 1)
+    let gate = TransferGate()
+    let running = makeJob(source: local, destination: remoteDestination)
+    let queued = makeJob(source: remote, destination: FileLocation(localURL: sibling))
+    _ = await queue.enqueue(running) { _, _ in await gate.wait() }
+    _ = await queue.enqueue(queued) { _, _ in }
+
+    #expect(await queue.allJobs().map(\.state) == [.queued, .running])
+    #expect(!(await queue.hasUnfinishedTransfer(in: trash)))
+    #expect(await queue.hasUnfinishedTransfer(in: sibling))
+
+    await gate.open()
+    _ = try await waitForState(.completed, jobID: queued.id, in: queue)
+  }
+
   @Test("失敗ジョブは秘密情報を除去して永続化する")
   func persistsMaskedFailureDescription() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(
@@ -944,6 +1029,12 @@ struct TransferQueueTests {
     #expect(Set(store.snapshot().map(\.id)) == [queued.id, running.id])
     await queue.cancel(running.id)
     await gate.open()
+  }
+
+  private func makeJob(source: FileItem, destination: FileLocation) -> TransferJob {
+    TransferJob(
+      kind: .copy, items: [source], sourceProviderID: source.location.providerID,
+      destinationProviderID: destination.providerID, destination: destination)
   }
 
   private func makeJob() -> TransferJob {
