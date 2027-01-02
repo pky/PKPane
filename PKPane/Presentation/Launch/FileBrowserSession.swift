@@ -455,9 +455,14 @@ final class FileBrowserSession {
   private(set) var showsHiddenFiles = false
   private var needsHiddenFilesReload = false
   private(set) var errorMessage: String? {
-    didSet { listingErrorCategory = nil }
+    didSet {
+      listingErrorCategory = nil
+      undeletableItemURL = nil
+    }
   }
   private var listingErrorCategory: PKPaneErrorCategory?
+  /// 表示中のエラーが削除の権限不足のときだけ、Finderで表示する項目を指す。
+  private(set) var undeletableItemURL: URL?
   private(set) var previewURL: URL?
   private(set) var gitStatuses: [URL: GitFileStatus] = [:]
   private(set) var cloudDownloadStatuses: [URL: CloudDownloadStatus] = [:]
@@ -2952,6 +2957,7 @@ final class FileBrowserSession {
       var removedLocations = Set<FileLocation>()
       var writeAccessRequest: FileBrowserWriteAccessRequest?
       var permissionError: FileBrowserOperationError?
+      var undeletableItem: FileItem?
       do {
         if let grantedDirectory {
           try await Task.detached(priority: .userInitiated) { [writeAccessGrants] in
@@ -2966,8 +2972,12 @@ final class FileBrowserSession {
             removedLocations.insert(item.location)
           } catch FileBrowserOperationError.trashUnavailable {
             itemsWithoutTrash.append(item)
+          } catch FileBrowserOperationError.insufficientPermission(let itemName) {
+            undeletableItem = item
+            throw FileBrowserOperationError.insufficientPermission(itemName: itemName)
           } catch FileBrowserOperationError.writeAccessRequired(let directory) {
             if directory.standardizedFileURL.path == grantedDirectory?.standardizedFileURL.path {
+              undeletableItem = item
               permissionError = .insufficientPermission(itemName: item.name)
             } else {
               writeAccessRequest = FileBrowserWriteAccessRequest(
@@ -2988,6 +2998,7 @@ final class FileBrowserSession {
       } else if let writeAccessRequest, !isRetiredFromBrowsing {
         pendingWriteAccessRequest = writeAccessRequest
       }
+      undeletableItemURL = undeletableItem?.location.localURL
     }
   }
 
