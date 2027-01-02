@@ -73,7 +73,7 @@ struct DetailsInspectorSelectionTests {
       }
     }
 
-    #expect(duration < .milliseconds(200))
+    expectDuration(duration, under: .milliseconds(200), "1000件から200回の選択解決")
     let milliseconds =
       Double(duration.components.seconds) * 1_000
       + Double(duration.components.attoseconds) / 1_000_000_000_000_000

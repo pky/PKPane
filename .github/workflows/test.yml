@@ -26,7 +26,19 @@ jobs:
       - run: |
           defaults write -g AppleLanguages -array ja
           defaults write -g AppleLocale ja_JP
+      # 共有ランナーは速さが一定でないため、時間の上限は合否に使わず実測値だけを残す。
       - run: ./scripts/check_all.sh --test
+        env:
+          PKPANE_RECORD_DURATIONS_ONLY: "1"
+      - name: 実測時間を表示
+        if: always()
+        run: |
+          for bundle in .derived-data/Logs/Test/*.xcresult; do
+            output="$RUNNER_TEMP/attachments/$(basename "$bundle")"
+            mkdir -p "$output"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$output"
+          done
+          grep -rh "実測" "$RUNNER_TEMP/attachments" --include="*.txt"
       - name: 失敗したテストの理由を表示
         if: failure()
         run: |
