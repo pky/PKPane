@@ -31,6 +31,8 @@ struct LocalFileProvider {
   private let trashItem: @Sendable (URL) throws -> Void
   private let isSandboxed: @Sendable () -> Bool
   private let writeAccessGrants: any FolderWriteAccessGrantStoring
+  /// 他のアプリが示したURLを転送元にするときだけ指定し、読む直前にも許可を確かめる。
+  private let externalAccessPolicy: ExternalFileAccessPolicy?
 
   init(
     isLocalVolume: @escaping @Sendable (URL) -> Bool = LocalFileProvider.systemIsLocalVolume,
@@ -48,7 +50,8 @@ struct LocalFileProvider {
       try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     },
     isSandboxed: @escaping @Sendable () -> Bool = { FolderBookmarkAccessManager.isSandboxed },
-    writeAccessGrants: any FolderWriteAccessGrantStoring = FolderWriteAccessGrantStore.shared
+    writeAccessGrants: any FolderWriteAccessGrantStoring = FolderWriteAccessGrantStore.shared,
+    externalAccessPolicy: ExternalFileAccessPolicy? = nil
   ) {
     self.isLocalVolume = isLocalVolume
     self.isOnSameVolumeOverride = isOnSameVolumeOverride
@@ -58,6 +61,15 @@ struct LocalFileProvider {
     trashItem = moveToTrash
     self.isSandboxed = isSandboxed
     self.writeAccessGrants = writeAccessGrants
+    self.externalAccessPolicy = externalAccessPolicy
+  }
+
+  var checksExternalAccess: Bool { externalAccessPolicy != nil }
+
+  func checkExternalAccess(to url: URL) throws {
+    guard externalAccessPolicy?.allows(url) != false else {
+      throw CocoaError(.fileReadNoPermission)
+    }
   }
 
   private static func defaultCrossVolumeMoveCopy(
@@ -108,6 +120,7 @@ struct LocalFileProvider {
 
   func item(
     at url: URL,
+    listedAs listedURL: URL? = nil,
     providerID: FileProviderID? = nil,
     includingListMetadata: Bool = true,
     includingDetailMetadata: Bool = true
@@ -137,7 +150,8 @@ struct LocalFileProvider {
     }
     let isSymbolicLink = includingListMetadata && (values.isSymbolicLink ?? false)
     return FileItem(
-      url: url, providerID: providerID ?? id, isDirectory: values.isDirectory ?? false,
+      url: listedURL ?? url, providerID: providerID ?? id,
+      isDirectory: values.isDirectory ?? false,
       isSymbolicLink: isSymbolicLink,
       isAliasFile: includingListMetadata && !isSymbolicLink && (values.isAliasFile ?? false),
       size: includingListMetadata ? values.fileSize.map(Int64.init) : nil,
@@ -154,6 +168,7 @@ struct LocalFileProvider {
     includingHidden: Bool = false,
     providerID: FileProviderID? = nil
   ) throws -> [FileItem] {
+    try checkExternalAccess(to: directoryURL)
     let options: FileManager.DirectoryEnumerationOptions =
       includingHidden ? [] : [.skipsHiddenFiles]
     let urls = try FileManager.default.contentsOfDirectory(
@@ -165,7 +180,16 @@ struct LocalFileProvider {
       options: options
     )
     return try urls.map { url in
-      try item(at: url, providerID: providerID, includingDetailMetadata: false)
+      // contentsOfDirectoryは/varを/private/varに変えて返す。contentsStreamと同じ表記にそろえる。
+      // 名前を取れない項目は、親フォルダを指すURLにならないよう元のURLのまま使う。
+      let name = url.lastPathComponent
+      let listedURL =
+        name.isEmpty
+        ? url
+        : directoryURL.appending(
+          path: name, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
+      return try item(
+        at: url, listedAs: listedURL, providerID: providerID, includingDetailMetadata: false)
     }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 
@@ -194,6 +218,7 @@ struct LocalFileProvider {
     progress: (@Sendable (Int64) -> Void)? = nil,
     isCancelled: @escaping @Sendable () -> Bool = { false }
   ) throws -> URL {
+    try checkExternalAccess(to: url)
     let destinationURL = directoryURL.appending(path: url.lastPathComponent)
     if try LocalTransferLocationValidator.validate(source: url, destination: destinationURL)
       == .sameItem, replacingExisting
@@ -207,6 +232,8 @@ struct LocalFileProvider {
         suffix: ".pkpane-copy-" + UUID().uuidString))
     do {
       try cancellableCopy(url, temporaryURL, isCancelled, progress)
+      // コピー中に途中の階層がリンクへ差し替えられた場合は、結果を公開しない。
+      try checkExternalAccess(to: url)
       try commitItem(
         from: temporaryURL, to: destinationURL, replacingExisting: replacingExisting)
     } catch {
@@ -228,6 +255,7 @@ struct LocalFileProvider {
     replacingExisting: Bool = false,
     isCancelled: @escaping @Sendable () -> Bool = { false }
   ) throws -> URL {
+    try checkExternalAccess(to: url)
     let destinationURL = directoryURL.appending(path: url.lastPathComponent)
     if try LocalTransferLocationValidator.validate(source: url, destination: destinationURL)
       == .sameItem, replacingExisting
@@ -245,6 +273,7 @@ struct LocalFileProvider {
           suffix: ".pkpane-move-" + UUID().uuidString))
       do {
         try crossVolumeMoveCopy(url, temporaryURL, isCancelled)
+        try checkExternalAccess(to: url)
         // データを複製してから元を消す経路のため、元の削除前に複製結果を検証する。
         // ディレクトリはCancellableFileCopierが内部で再帰処理し、単純なサイズ比較が
         // 成立しないため対象外。シンボリックリンクもリンク自体が複製対象で、statの
@@ -262,6 +291,7 @@ struct LocalFileProvider {
         try? FileManager.default.removeItem(at: temporaryURL)
         throw error
       }
+      try checkExternalAccess(to: url)
       try FileManager.default.removeItem(at: url)
       return destinationURL
     }
@@ -1060,6 +1090,7 @@ extension LocalFileProvider: FileBrowserTransferProvider {
     guard item.location.providerID == id else {
       throw LocalFileProviderError.invalidLocation
     }
+    try checkExternalAccess(to: item.url)
     try FileManager.default.removeItem(at: item.url)
   }
 }
@@ -1100,6 +1131,13 @@ extension LocalFileProvider: FileStreamTransferProvider {
       }
       let handle = try FileHandle(forReadingFrom: item.url)
       defer { try? handle.close() }
+      // フォルダの中にあるリンクの先も、ここで確かめる。
+      guard externalAccessPolicy?.allows(openedFile: handle.fileDescriptor) != false,
+        !item.isSymbolicLink
+          || !ExternalFileAccessPolicy().linkLeadsToSSH(openedFile: handle.fileDescriptor)
+      else {
+        throw CocoaError(.fileReadNoPermission)
+      }
       while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
         try Task.checkCancellation()
         try await yield(chunk)

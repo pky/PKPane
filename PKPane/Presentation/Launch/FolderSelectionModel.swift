@@ -256,7 +256,8 @@ final class FolderSelectionModel {
     guard !didRestoreGrantedFolders else { return }
     didRestoreGrantedFolders = true
     for grant in grantRepository.load() {
-      guard grantedRoot(covering: grant.url) == nil,
+      // ゴミ箱は親フォルダの許可では読めないため、個別に復元する。
+      guard isTrash(grant.url) || grantedRoot(covering: grant.url) == nil,
         let lease = try? WorkspaceBookmarkAccessLease(
           url: grant.url, manager: accessManager, requiresSecurityScope: true)
       else { continue }
@@ -273,6 +274,10 @@ final class FolderSelectionModel {
     grantedFolderLeases.append(lease)
     // SMB上の許可は起動時の解決でネットワークへアクセスし、スコープも開始できないため保存しない。
     guard !isSMBMountedFolder(url) else { return }
+    saveGrant(url)
+  }
+
+  private func saveGrant(_ url: URL) {
     do {
       try grantRepository.save(url)
     } catch {
@@ -280,6 +285,38 @@ final class FolderSelectionModel {
         "folder grant not saved: \(PKPaneErrorClassifier.classify(error).displayMessage)",
         category: "FolderSelection")
     }
+  }
+
+  /// ゴミ箱はホームの許可では読めないため、フォルダ自体を選んでもらい、その許可を保存する。
+  @discardableResult
+  func authorizeTrash(onFailure: (String) -> Void = { _ in }) -> Bool {
+    let trash = homeDirectory.appending(path: ".Trash", directoryHint: .isDirectory)
+    guard let selected = folderAuthorizationProvider(trash)?.standardizedFileURL else {
+      return false
+    }
+    func fail(_ message: String) -> Bool {
+      errorMessage = message
+      onFailure(message)
+      return false
+    }
+    guard isTrash(selected) else {
+      return fail(String(localized: "ゴミ箱のフォルダを選択してください。"))
+    }
+    guard let lease = try? WorkspaceBookmarkAccessLease(url: selected, manager: accessManager),
+      accessManager.isReadableDirectory(at: selected)
+    else {
+      return fail(
+        String(localized: "ゴミ箱を読めませんでした。「フルディスクアクセス」でPKPaneをオンにして、開き直してください。"))
+    }
+    grantedFolderLeases.removeAll { isTrash($0.rootURL) }
+    grantedFolderLeases.append(lease)
+    saveGrant(selected)
+    errorMessage = nil
+    return true
+  }
+
+  private func isTrash(_ url: URL) -> Bool {
+    UserHomeDirectory.isTrash(url, home: homeDirectory)
   }
 
   private func grantedRoot(covering url: URL) -> URL? {
@@ -603,7 +640,7 @@ final class FolderSelectionModel {
     roots.append(contentsOf: grantedFolderLeases.map(\.rootURL))
     if let accessRootURL { roots.append(accessRootURL) }
     var seen = Set<String>()
-    return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    return roots.filter { !isTrash($0) && seen.insert($0.standardizedFileURL.path).inserted }
   }
 
   /// 検索結果を表示している間、元の許可が別の場所への移動で解放されても読み取りを保つ。
@@ -717,6 +754,9 @@ final class FolderSelectionModel {
     panel.prompt = String(localized: "アクセスを許可")
     if targetURL.standardizedFileURL.path == UserHomeDirectory.current.path {
       panel.message = String(localized: "ホームフォルダ内の項目を開くため、アクセスを許可してください。")
+    } else if UserHomeDirectory.isTrash(targetURL) {
+      panel.showsHiddenFiles = true
+      panel.message = String(localized: "ゴミ箱を開くため、このまま「アクセスを許可」を押してください。")
     } else if targetURL.standardizedFileURL.path == "/Volumes" {
       panel.message = String(
         localized: "外付けディスクとネットワーク共有を開くため、「Volumes」フォルダへのアクセスを許可してください。")

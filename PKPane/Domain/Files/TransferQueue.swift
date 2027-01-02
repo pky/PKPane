@@ -98,6 +98,8 @@ struct TransferJob: Codable, Equatable, Identifiable, Sendable {
   let sourceProviderID: FileProviderID
   /// 最近の項目からのローカル転送を再開するとき、実際の転送元許可を復元する。
   var sourceAccessBookmarkData: Data?
+  /// ほかのアプリがドロップやペーストで示した項目か。再起動後も、許可を確かめずに再試行しない。
+  var isFromAnotherApp: Bool
   let destinationProviderID: FileProviderID
   let destination: FileLocation
   let createdAt: Date
@@ -132,6 +134,7 @@ struct TransferJob: Codable, Equatable, Identifiable, Sendable {
     self.items = items.map(Item.init)
     self.sourceProviderID = sourceProviderID
     sourceAccessBookmarkData = nil
+    isFromAnotherApp = false
     self.destinationProviderID = destinationProviderID
     self.destination = destination
     self.createdAt = createdAt
@@ -155,7 +158,8 @@ struct TransferJob: Codable, Equatable, Identifiable, Sendable {
   }
 
   private enum CodingKeys: CodingKey {
-    case id, kind, items, sourceProviderID, sourceAccessBookmarkData, destinationProviderID,
+    case id, kind, items, sourceProviderID, sourceAccessBookmarkData, isFromAnotherApp,
+      destinationProviderID,
       destination, createdAt, state,
       completedBytes, totalBytes, errorDescription, startedAt, updatedAt, completedItems,
       isReconnectFutile, skippedItemCount
@@ -172,6 +176,8 @@ struct TransferJob: Codable, Equatable, Identifiable, Sendable {
     sourceProviderID = try container.decode(FileProviderID.self, forKey: .sourceProviderID)
     sourceAccessBookmarkData = try container.decodeIfPresent(
       Data.self, forKey: .sourceAccessBookmarkData)
+    isFromAnotherApp =
+      try container.decodeIfPresent(Bool.self, forKey: .isFromAnotherApp) ?? false
     destinationProviderID = try container.decode(
       FileProviderID.self, forKey: .destinationProviderID)
     destination = try container.decode(FileLocation.self, forKey: .destination)

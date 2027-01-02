@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import os
 
+enum ExternalDropPolicy {
+  @TaskLocal static var allowsMove = false
+  /// 他のアプリから始まったドラッグか。表示中の項目と同じURLでも許可を確かめるために使う。
+  @TaskLocal static var isFromAnotherApp = false
+}
+
 /// フォルダその場展開の階層1段あたりのインデント幅。
 private let treeIndentPerLevel: CGFloat = 16
 /// 開閉三角(またはロードスピナー)が占める正方形のスロット幅。展開不可な行(ファイル)でも
@@ -2469,14 +2475,22 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       proposedRow row: Int,
       proposedDropOperation dropOperation: NSTableView.DropOperation
     ) -> NSDragOperation {
-      guard canAcceptDrop(from: info.draggingPasteboard) else { return [] }
+      let operation = Self.dropOperation(allowedBy: info.draggingSourceOperationMask)
+      guard !operation.isEmpty, canAcceptDrop(from: info.draggingPasteboard) else { return [] }
       if dropFolder(at: row) != nil {
         tableView.setDropRow(row, dropOperation: .on)
       } else {
         tableView.setDropRow(-1, dropOperation: .on)
       }
       // 実際の移動/コピーは既存のワークスペース判定(Optionコピー強制を含む)へ委譲する。
-      return .generic
+      return operation
+    }
+
+    static func dropOperation(allowedBy mask: NSDragOperation) -> NSDragOperation {
+      if mask.contains(.generic) { return .generic }
+      if mask.contains(.move) { return .move }
+      if mask.contains(.copy) { return .copy }
+      return []
     }
 
     func tableView(
@@ -2485,7 +2499,10 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       row: Int,
       dropOperation: NSTableView.DropOperation
     ) -> Bool {
-      return acceptDrop(from: info.draggingPasteboard, into: dropFolder(at: row))
+      return acceptDrop(
+        from: info.draggingPasteboard, into: dropFolder(at: row),
+        allowedBy: info.draggingSourceOperationMask,
+        isFromAnotherApp: info.draggingSource == nil)
     }
 
     /// validateDrop/acceptDropの実処理。NSDraggingInfoはAppKitがドラッグセッション中にのみ
@@ -2503,7 +2520,10 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       return item.isDirectory ? item : nil
     }
 
-    func acceptDrop(from pasteboard: NSPasteboard, into folder: FileItem? = nil) -> Bool {
+    func acceptDrop(
+      from pasteboard: NSPasteboard, into folder: FileItem? = nil,
+      allowedBy mask: NSDragOperation = .generic, isFromAnotherApp: Bool = false
+    ) -> Bool {
       guard
         let urls = pasteboard.readObjects(
           forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -2511,10 +2531,15 @@ struct FileListView<NameCell: View, ItemContextMenu: View>: NSViewRepresentable 
       else {
         return false
       }
-      if let folder {
-        return parent.onDropURLsIntoFolder(urls, folder)
+      let allowsMove = mask.contains(.generic) || mask.contains(.move)
+      return ExternalDropPolicy.$allowsMove.withValue(allowsMove) {
+        ExternalDropPolicy.$isFromAnotherApp.withValue(isFromAnotherApp) {
+          if let folder {
+            return parent.onDropURLsIntoFolder(urls, folder)
+          }
+          return parent.onDropURLs(urls)
+        }
       }
-      return parent.onDropURLs(urls)
     }
   }
 }

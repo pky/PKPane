@@ -22,13 +22,25 @@ struct PKPaneApp: App {
     }
   }
 
+  private var isUnitTestHost: Bool {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["PKPANE_UI_TESTING"] != "1"
+      && TestEnvironmentDetector.isRunningTests(environment: environment)
+  }
+
   var body: some Scene {
     WindowGroup {
-      LaunchView(
-        appMenuModel: appMenuModel,
-        applicationOpenRequestStore: appDelegate.applicationOpenRequestStore
-      )
-      .environment(\.themePalette, themeModel.palette)
+      // 単体テストのホストでは画面を作らず、実ユーザーのフォルダやNASへのアクセスと
+      // それに伴うmacOSの許可ダイアログを起こさない。
+      if isUnitTestHost {
+        EmptyView()
+      } else {
+        LaunchView(
+          appMenuModel: appMenuModel,
+          applicationOpenRequestStore: appDelegate.applicationOpenRequestStore
+        )
+        .environment(\.themePalette, themeModel.palette)
+      }
     }
     // 初回起動時のウィンドウサイズ。最小サイズは LaunchView 側の frame(minWidth:minHeight:)
     // が別に定める(800x520)。この2つは意味が異なるため値を揃えないこと。
@@ -40,11 +52,15 @@ struct PKPaneApp: App {
 
     WindowGroup("PKPane", id: FolderWindowRequest.sceneID, for: FolderWindowRequest.self) {
       request in
-      LaunchView(
-        initialFolderRequest: request.wrappedValue,
-        appMenuModel: appMenuModel
-      )
-      .environment(\.themePalette, themeModel.palette)
+      if isUnitTestHost {
+        EmptyView()
+      } else {
+        LaunchView(
+          initialFolderRequest: request.wrappedValue,
+          appMenuModel: appMenuModel
+        )
+        .environment(\.themePalette, themeModel.palette)
+      }
     }
     .defaultSize(width: 1200, height: 760)
     .windowToolbarLabelStyle(fixed: .titleAndIcon)

@@ -102,8 +102,8 @@ struct FileColumnPerformanceTests {
 
     let fastestClickDuration = try #require(bestClickDuration)
     let fastestSelectionDuration = try #require(bestSelectionDuration)
-    #expect(fastestClickDuration < threshold)
-    #expect(fastestSelectionDuration < threshold)
+    expectDuration(fastestClickDuration, under: threshold, "カラム1000件フォルダのクリック")
+    expectDuration(fastestSelectionDuration, under: threshold, "カラム1000件内の選択変更")
   }
 
   @MainActor

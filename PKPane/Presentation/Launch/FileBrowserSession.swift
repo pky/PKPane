@@ -252,7 +252,10 @@ final class FileBrowserSession {
   /// 実行待ちのジョブだけを持つ。isTransferringと退役ライフサイクル判定の正本。
   private var executingTransferJobIDs: Set<UUID> = []
   private var resumingTransferJobIDs: Set<UUID> = []
+  /// 再試行中のジョブの、前回の終了状態の更新日時。
+  private var previousTerminalDates: [UUID: Date] = [:]
   private var failedTransferJobID: UUID?
+  private var failedTransferUpdatedAt: Date?
   /// 自動再接続(P1-3)がジョブIDごとに消費した自動リトライ試行回数。手動retryLastTransfer
   /// が呼ばれた時点でリセットされる(手動リトライは自動側の回数制限と独立して常に可能)。
   /// バックオフ待機・キャンセル対応自体はTransferQueue側(Fix A)で完結するため、ここでは
@@ -451,7 +454,10 @@ final class FileBrowserSession {
   private var fullDiskAccessStatus = FullDiskAccessStatus.unknown
   private(set) var showsHiddenFiles = false
   private var needsHiddenFilesReload = false
-  private(set) var errorMessage: String?
+  private(set) var errorMessage: String? {
+    didSet { listingErrorCategory = nil }
+  }
+  private var listingErrorCategory: PKPaneErrorCategory?
   private(set) var previewURL: URL?
   private(set) var gitStatuses: [URL: GitFileStatus] = [:]
   private(set) var cloudDownloadStatuses: [URL: CloudDownloadStatus] = [:]
@@ -596,6 +602,9 @@ final class FileBrowserSession {
   }
   var hasBackgroundFileOperation: Bool {
     isTransferring || isArchiving || isPerformingFileOperation || openItemsTask != nil
+  }
+  var hasPausedTransfer: Bool {
+    !pausedTransfers.isEmpty || !activeTransferJobIDs.isSubset(of: executingTransferJobIDs)
   }
   var canArchive: Bool {
     guard capabilities.contains(.write) else { return false }
@@ -1718,7 +1727,7 @@ final class FileBrowserSession {
           endBrowseSignpostAsCancelled()
           return
         }
-        self.presentError(error)
+        self.presentListingError(error)
       }
       guard !Task.isCancelled else {
         endBrowseSignpostAsCancelled()
@@ -3406,6 +3415,18 @@ final class FileBrowserSession {
     errorMessage = PKPaneErrorClassifier.classify(error).displayMessage
   }
 
+  private func presentListingError(_ error: Error) {
+    let classified = PKPaneErrorClassifier.classify(error)
+    errorMessage = classified.displayMessage
+    listingErrorCategory = classified.category
+  }
+
+  /// ゴミ箱はホームの許可では読めず、ゴミ箱自体の選択かフルディスクアクセスが要る。
+  var needsFullDiskAccessForTrash: Bool {
+    listingErrorCategory == .accessDenied && providerID == .local
+      && currentLocation.localURL.map { UserHomeDirectory.isTrash($0) } == true
+  }
+
   func cancelTransfer() {
     let jobIDs = activeTransferJobIDs
     Task {
@@ -3416,6 +3437,31 @@ final class FileBrowserSession {
   }
 
   var canRetryLastTransfer: Bool { failedTransfer != nil && !isTransferring }
+
+  func canRetryTransfer(_ jobID: UUID) -> Bool {
+    canRetryLastTransfer && failedTransferJobID == jobID
+  }
+
+  /// 保持している転送先が、ジョブに記録した転送先と同じ場所を指しているときだけ再試行できる。
+  func canRetryTransfer(_ job: TransferJob) -> Bool {
+    guard canRetryTransfer(job.id), let destination = failedTransfer?.destination else {
+      return false
+    }
+    return destination.providerID == job.destinationProviderID
+      && destination.currentLocation.representsSameDirectory(as: job.destination)
+  }
+
+  func holdsPausedTransfer(_ jobID: UUID) -> Bool {
+    activeTransfers[jobID] != nil || pausedTransfers[jobID] != nil
+  }
+
+  /// 一時停止中の転送先が、ジョブに記録した転送先と同じ場所を指しているときだけ再開できる。
+  func canResumeTransfer(_ job: TransferJob) -> Bool {
+    guard let destination = (activeTransfers[job.id] ?? pausedTransfers[job.id])?.destination
+    else { return false }
+    return destination.providerID == job.destinationProviderID
+      && destination.currentLocation.representsSameDirectory(as: job.destination)
+  }
 
   func retryLastTransfer() {
     guard let failedTransfer else { return }
@@ -3470,7 +3516,7 @@ final class FileBrowserSession {
     let sourceProvider = provider
     let destinationProvider = pending.destination.provider
     let destinationLocation = pending.destination.currentLocation
-    beginTransfer(pending, jobID: jobID)
+    beginTransfer(pending, jobID: jobID, previousTerminalDate: failedTransferUpdatedAt)
     let autoRetryPlanner = makeAutoRetryPlanner(pending: pending, jobID: jobID)
     Task { [weak self, transferQueue] in
       let (execution, totalBytes, narrowedItems) = await Self.buildRetryAttempt(
@@ -3723,6 +3769,10 @@ final class FileBrowserSession {
     return (itemsToTransfer, skippedBytes)
   }
 
+  private var checksExternalAccess: Bool {
+    (provider as? LocalFileProvider)?.checksExternalAccess == true
+  }
+
   /// job(中断・失敗・キャンセル済み)が自分→destinationの転送に一致するときだけ、
   /// 再試行に必要な状態(failedTransfer/failedTransferJobID)を整える。errorMessage
   /// (一覧エラー)へは書き込まない。転送バーの「再試行」など、一覧のエラー表示を
@@ -3730,6 +3780,7 @@ final class FileBrowserSession {
   @discardableResult
   func prepareTransferRetry(_ job: TransferJob, to destination: FileBrowserSession) -> Bool {
     guard job.state == .interrupted || job.state == .failed || job.state == .cancelled,
+      !job.isFromAnotherApp || checksExternalAccess,
       job.sourceProviderID == provider.id,
       job.destinationProviderID == destination.provider.id,
       job.destination == destination.currentLocation,
@@ -3748,6 +3799,7 @@ final class FileBrowserSession {
         uniqueKeysWithValues: job.items.map { ($0.location, $0.transferOptions) }),
       skippedItemCount: job.skippedItemCount)
     failedTransferJobID = job.id
+    failedTransferUpdatedAt = job.updatedAt
     return true
   }
 
@@ -3756,6 +3808,7 @@ final class FileBrowserSession {
   @discardableResult
   func prepareTransferResume(_ job: TransferJob, to destination: FileBrowserSession) -> Bool {
     guard job.state == .paused,
+      !job.isFromAnotherApp || checksExternalAccess,
       job.sourceProviderID == provider.id,
       job.destinationProviderID == destination.provider.id,
       job.destination == destination.currentLocation
@@ -3880,7 +3933,7 @@ final class FileBrowserSession {
     isRetiredFromBrowsing = true
     retiredLifecycleDidBecomeIdle = onLifecycleDidBecomeIdle
     stopBrowsingResources()
-    if !isTransferring {
+    if !isTransferring, !hasPausedTransfer {
       stopObservingTransferUpdates()
     }
   }
@@ -3957,7 +4010,9 @@ final class FileBrowserSession {
     activeTransferJobIDs.removeAll()
     executingTransferJobIDs.removeAll()
     resumingTransferJobIDs.removeAll()
+    previousTerminalDates.removeAll()
     failedTransferJobID = nil
+    failedTransferUpdatedAt = nil
     previewURL = nil
     autoReconnectAttempts.removeAll()
   }
@@ -4333,7 +4388,7 @@ final class FileBrowserSession {
         else { return }
         self.finishColumnLoading(at: location)
         if self.currentLocation == location {
-          self.presentError(error)
+          self.presentListingError(error)
         }
       }
       if self.columnLoadGenerations[location] == generation {
@@ -5418,6 +5473,7 @@ final class FileBrowserSession {
       destinationProviderID: destinationProvider.id,
       destination: destinationLocation)
     job.sourceAccessBookmarkData = recentTransferSourceBookmarkData
+    job.isFromAnotherApp = checksExternalAccess
     job.items = items.map {
       TransferJob.Item(
         $0,
@@ -5463,20 +5519,24 @@ final class FileBrowserSession {
     return job
   }
 
-  private func beginTransfer(_ transfer: PendingTransfer, jobID: UUID) {
+  private func beginTransfer(
+    _ transfer: PendingTransfer, jobID: UUID, previousTerminalDate: Date? = nil
+  ) {
     startObservingTransferUpdatesIfNeeded()
     activeTransfers[jobID] = transfer
     // 開始時に観測した状態の案内であり、現在OS取得を待っているという断定ではない。
     if transfer.items.contains(where: { cloudDownloadStatuses[$0.url]?.indicatorLabel != nil }) {
       cloudTransferJobIDs.insert(jobID)
     }
-    registerActiveTransfer(jobID)
+    registerActiveTransfer(jobID, previousTerminalDate: previousTerminalDate)
     if transfer.destination !== self {
-      transfer.destination.registerActiveTransfer(jobID)
+      transfer.destination.registerActiveTransfer(
+        jobID, previousTerminalDate: previousTerminalDate)
     }
   }
 
-  private func registerActiveTransfer(_ jobID: UUID) {
+  private func registerActiveTransfer(_ jobID: UUID, previousTerminalDate: Date?) {
+    previousTerminalDates[jobID] = previousTerminalDate
     activeTransferJobIDs.insert(jobID)
     executingTransferJobIDs.insert(jobID)
     isTransferring = !executingTransferJobIDs.isEmpty
@@ -5494,10 +5554,11 @@ final class FileBrowserSession {
     activeTransferJobIDs.remove(jobID)
     executingTransferJobIDs.remove(jobID)
     resumingTransferJobIDs.remove(jobID)
+    previousTerminalDates[jobID] = nil
     pausedTransfers[jobID] = nil
     isTransferring = !executingTransferJobIDs.isEmpty
     updateCloudTransferPreparationNotice()
-    if isRetiredFromBrowsing, !isTransferring {
+    if isRetiredFromBrowsing, !isTransferring, !hasPausedTransfer {
       stopObservingTransferUpdates()
     }
   }
@@ -5760,6 +5821,10 @@ final class FileBrowserSession {
           if removesSourceAfterCopy,
             LocalSameVolumeTransfer.canMove(item, toDirectory: destinationLocation)
           {
+            // この移動はProviderを通らないため、ほかのアプリが示した項目の確認をここで行う。
+            if let local = sourceProvider as? LocalFileProvider, let url = item.location.localURL {
+              try local.checkExternalAccess(to: url)
+            }
             try LocalSameVolumeTransfer.move(
               item, toDirectory: destinationLocation, replacingExisting: replacesItem,
               destinationName: destinationName)
@@ -5849,8 +5914,10 @@ final class FileBrowserSession {
                   // 次回retryLastTransferがreplacingExisting: falseで必ず「既に存在する」
                   // 失敗になり再試行不能になるため、ベストエフォートで除去してから
                   // 元の検証エラーを報告する(除去自体の失敗は握りつぶす)。
-                  try? await transferProvider.removeAfterCrossProviderMove(
-                    Self.makeFileItem(at: destinationItemLocation, name: item.name))
+                  // 消すのは転送先なので、転送元の許可の確認を通さない。
+                  try? await (destinationProvider as? any FileBrowserTransferProvider)?
+                    .removeAfterCrossProviderMove(
+                      Self.makeFileItem(at: destinationItemLocation, name: item.name))
                   throw error
                 }
               }
@@ -5950,7 +6017,11 @@ final class FileBrowserSession {
     return executing.union(awaitingEnqueue)
   }
 
-  private func receiveTransferUpdates(_ jobs: [TransferJob]) {
+  private func receiveTransferUpdates(_ allJobs: [TransferJob]) {
+    // 再試行がキューへ反映されるまでに届く前回の終了状態を、再試行の結果として扱わない。
+    let jobs = allJobs.filter { job in
+      !job.state.isTerminal || previousTerminalDates[job.id] != job.updatedAt
+    }
     executingTransferJobIDs = Self.recomputedExecutingTransferJobIDs(
       current: executingTransferJobIDs,
       active: activeTransferJobIDs,
@@ -6016,7 +6087,8 @@ final class FileBrowserSession {
       }
     }
     if !isTransferring, !hasTerminalActiveTransfer {
-      if isRetiredFromBrowsing {
+      // 一時停止中も再開後の完了やキャンセルを受け取るため、購読を維持する。
+      if isRetiredFromBrowsing, !hasPausedTransfer {
         stopObservingTransferUpdates()
       }
       notifyRetiredLifecycleDidBecomeIdle()
@@ -6041,6 +6113,7 @@ final class FileBrowserSession {
       itemOptions: activeTransfer.itemOptions,
       skippedItemCount: activeTransfer.skippedItemCount)
     failedTransferJobID = job.id
+    failedTransferUpdatedAt = job.updatedAt
     Task { [weak self, weak destination] in
       guard let self, let destination else { return }
       if activeTransfer.refreshesBrowsersOnCompletion {

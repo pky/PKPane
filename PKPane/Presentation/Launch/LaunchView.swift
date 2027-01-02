@@ -134,7 +134,9 @@ struct LaunchView: View {
           requestFolderAccess: {
             folderSelection.chooseFolder(onSelected: openLocalBrowser)
           },
-          onLocationChanged: handleProviderBrowserLocationChanged)
+          onLocationChanged: handleProviderBrowserLocationChanged
+        )
+        .environment(folderSelection)
       } else {
         localBrowserDetail(content: displayedContent)
       }
@@ -1651,6 +1653,7 @@ struct LaunchView: View {
       urls,
       to: destinationBrowser,
       copyForced: NSEvent.modifierFlags.contains(.option),
+      allowsExternalMove: ExternalDropPolicy.allowsMove,
       trace: trace)
   }
 

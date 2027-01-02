@@ -1020,6 +1020,11 @@ struct ProviderBrowserView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
           } else if browser.isLoading && !browser.isSearchActive {
             ProgressView("読み込み中")
+          } else if browser.needsFullDiskAccessForTrash {
+            TrashAccessGuideView(retry: {
+              browser.clearError()
+              browser.refresh()
+            })
           } else if let errorMessage = browser.errorMessage {
             ContentUnavailableView {
               Label("一覧を読み込めません", systemImage: "exclamationmark.triangle")
@@ -1120,8 +1125,7 @@ struct ProviderBrowserView: View {
     pane == .primary ? "provider-browser-breadcrumbs" : "provider-browser-breadcrumbs-secondary"
   }
 
-  /// 由来を解決できない外部ドロップは従来どおり受理しない。Optionキーを押している
-  /// 場合だけ、同一ボリューム内のローカル項目でもコピーを強制する。
+  /// 外部項目の移動には送り手の許可が必要。Optionキーを押している場合は全件コピーする。
   private func transferDroppedItems(_ urls: [URL], to pane: FolderPaneID) -> Bool {
     guard workspace.tab(for: pane)?.browser.isRecentFilesActive != true else { return false }
     let trace = DropPreparationTrace(itemCount: urls.count, destinationKind: .paneBackground)
@@ -1129,6 +1133,7 @@ struct ProviderBrowserView: View {
       urls,
       to: pane,
       copyForced: NSEvent.modifierFlags.contains(.option),
+      allowsExternalMove: ExternalDropPolicy.allowsMove,
       trace: trace)
   }
 
@@ -1143,6 +1148,7 @@ struct ProviderBrowserView: View {
       into: folder,
       in: pane,
       copyForced: NSEvent.modifierFlags.contains(.option),
+      allowsExternalMove: ExternalDropPolicy.allowsMove,
       trace: trace)
   }
 
@@ -1158,6 +1164,7 @@ struct ProviderBrowserView: View {
       to: location,
       in: pane,
       copyForced: NSEvent.modifierFlags.contains(.option),
+      allowsExternalMove: ExternalDropPolicy.allowsMove,
       trace: trace)
   }
 
