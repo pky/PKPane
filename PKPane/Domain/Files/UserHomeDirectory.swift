@@ -4,6 +4,16 @@ import Foundation
 /// App Sandboxのコンテナではなく、ログインユーザーのホームを扱う。
 enum UserHomeDirectory {
   static let current: URL = {
+    #if DEBUG
+      // UIテストから実ユーザーのホームとゴミ箱に触れないよう、テスト用のフォルダへ差し替える。
+      let arguments = CommandLine.arguments
+      if arguments.contains("-pkpane-ui-testing"),
+        let index = arguments.firstIndex(of: "-ui-test-home-path"),
+        arguments.indices.contains(index + 1)
+      {
+        return URL(filePath: arguments[index + 1], directoryHint: .isDirectory).standardizedFileURL
+      }
+    #endif
     var record = passwd()
     var result: UnsafeMutablePointer<passwd>?
     var buffer = [CChar](repeating: 0, count: 16_384)

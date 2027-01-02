@@ -49,3 +49,27 @@ jobs:
                   or ((.nodeType == "Test Case" or .nodeType == "Arguments") and .result == "Failed"))
                 | "\(.nodeType): \(.name)"'
           done
+
+  # アプリを実際に操作するテスト。開発者のMacに許可ダイアログを出さないよう、ここで流す。
+  e2e:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: |
+          defaults write -g AppleLanguages -array ja
+          defaults write -g AppleLocale ja_JP
+      - run: ./scripts/check_all.sh --e2e-desktop-test tests/launch.e2e.ts tests/regression/trash.e2e.ts
+      - name: 画面の記録を保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-results
+          path: e2e/.e2e/results
+          include-hidden-files: true
+          if-no-files-found: ignore

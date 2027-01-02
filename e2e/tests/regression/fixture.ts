@@ -29,6 +29,13 @@ function removeFixtureEntry(path: string, kind: 'directory' | 'file') {
   rmSync(path, { recursive });
 }
 
+export function recreateFixtureDirectory(name: string) {
+  const directory = join(fixtureRoot, name);
+  removeFixtureEntry(directory, 'directory');
+  mkdirSync(directory);
+  return directory;
+}
+
 function prepareWorkspace() {
   if (!lstatSync(fixtureRoot, { throwIfNoEntry: false })) mkdirSync(fixtureRoot);
 
