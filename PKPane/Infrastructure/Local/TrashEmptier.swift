@@ -33,11 +33,13 @@ struct TrashEmptier: Sendable {
 
   func items() throws -> [URL] {
     guard try trashDirectoryMetadata() != nil else { throw CocoaError(.fileReadNoSuchFile) }
-    let entries = try FileManager.default.contentsOfDirectory(
-      at: trash, includingPropertiesForKeys: nil, options: [])
+    // 返されるURLの接頭辞(/private/var と /var など)が環境で変わるため、名前だけを使い、
+    // removeConfirmedItem の親フォルダ比較と同じ trash 基準のURLを組み立てる。
+    let names = try FileManager.default.contentsOfDirectory(atPath: trash.path)
     var snapshot: [URL: FileIdentity] = [:]
     var items: [URL] = []
-    for entry in entries where entry.lastPathComponent != ".DS_Store" {
+    for name in names where name != ".DS_Store" {
+      let entry = trash.appending(path: name, directoryHint: .inferFromPath)
       guard let info = try metadata(at: entry) else { continue }
       snapshot[entry] = FileIdentity(info)
       items.append(entry)
